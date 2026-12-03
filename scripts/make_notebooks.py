@@ -1,0 +1,254 @@
+"""Generate notebooks/colab.ipynb and notebooks/kaggle.ipynb (run after editing the cells here).
+
+  python scripts/make_notebooks.py
+"""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def md(s):
+    return {"cell_type": "markdown", "metadata": {}, "source": s.strip("\n").splitlines(keepends=True)}
+
+
+def code(s):
+    return {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+            "source": s.strip("\n").splitlines(keepends=True)}
+
+
+def notebook(cells, accelerator):
+    meta = {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+            "language_info": {"name": "python"}, "accelerator": "GPU"}
+    if accelerator == "kaggle":
+        meta["kaggle"] = {"accelerator": "nvidiaTeslaT4", "isInternetEnabled": True, "isGpuEnabled": True}
+    else:
+        meta["colab"] = {"provenance": [], "gpuType": "T4"}
+    return {"cells": cells, "metadata": meta, "nbformat": 4, "nbformat_minor": 5}
+
+
+STAGES = '''
+# ---- pick ONE stage per run of this cell -------------------------------------------------
+STAGE = "benchmark"   # benchmark | features | lp | ft | lpft | seeds | wise | analysis
+BACKBONE = "dinov2_vitb14"          # dinov2_vitb14 | clip_vitb16
+TRAIN_SUBSET = 40000                # None = full train (76,863); BUDGET.md recommends 40000
+GRID_INDEX = [0, 1, 2]              # which lrs of the config grid to run (ft / lpft stages)
+BEST_LR = None                      # seeds stage: the lr chosen on id_val (see analysis/selected.csv)
+SEEDS = [1, 2]                      # seeds stage
+WISE_RUN = None                     # wise stage: an LP-FT run name, e.g. "lpft_dinov2_vitb14_lr1e-05_s0_n40000"
+EXTRA = ""                          # extra finetune flags, e.g. "--grad_checkpointing --batch_size 16"
+'''
+
+
+def stage_cell(gpus_flag):
+    return '''
+import shlex, subprocess, sys
+cfg = f"configs/{BACKBONE}.yaml"
+sub = f"--train_subset {TRAIN_SUBSET}" if TRAIN_SUBSET else ""
+tag = f"_n{TRAIN_SUBSET}" if TRAIN_SUBSET else ""
+common = f"--data_dir {DATA} --out_dir {OUT}"
+hours = f"--max_hours {MAX_HOURS}" if MAX_HOURS else ""
+
+def sh(cmd):
+    print("$", cmd, flush=True)
+    r = subprocess.run(cmd, shell=True)
+    if r.returncode != 0:
+        raise SystemExit(f"command failed with exit code {r.returncode}")
+
+if STAGE == "benchmark":   # exact T4 throughput + peak memory, AMP, +/- grad checkpointing
+    sh(f"python scripts/benchmark.py --train_batch 32 64 --out {OUT}")
+elif STAGE == "features":  # frozen features for all 5 splits (cached; reruns skip finished splits)
+    sh(f"python -m rft.features --backbone {BACKBONE} --data_dir {DATA} --out {FEAT}/{BACKBONE}")
+elif STAGE == "lp":        # CPU logistic regression on the cached features, C swept on id_val
+    sh(f"python -m rft.linear_probe --backbone {BACKBONE} --features_dir {FEAT}/{BACKBONE} {common} {sub}")
+elif STAGE in ("ft", "lpft"):
+    idx = " ".join(map(str, GRID_INDEX))
+    sh(f"python -m rft.sweep {cfg} --method {STAGE} --index {idx} {sub} %s "
+       f"-- {common} --ckpt_dir {CKPT} {hours} {EXTRA}")
+elif STAGE == "seeds":     # extra seeds for the selected lr, FT and LP-FT
+    for method in ("ft", "lpft"):
+        lr = BEST_LR[method] if isinstance(BEST_LR, dict) else BEST_LR
+        sh(f"python -m rft.sweep {cfg} --method {method} --lr {lr} --seeds {' '.join(map(str, SEEDS))} --all "
+           f"{sub} %s -- {common} --ckpt_dir {CKPT} {hours} {EXTRA}")
+elif STAGE == "wise":      # theta0 = pretrained + LP head, theta1 = the LP-FT run's best.pt
+    sh(f"python -m rft.wise --backbone {BACKBONE} --lp_head {OUT}/lp_{BACKBONE}{tag}/head.pt "
+       f"--ft_ckpt {CKPT}/{WISE_RUN}/best.pt --run wise_{WISE_RUN} {common}")
+elif STAGE == "analysis":
+    sh(f"python -m rft.analysis --outputs {OUT} --data_dir {DATA} --out {OUT}/../analysis")
+''' % (gpus_flag, gpus_flag)
+
+
+# ------------------------------------------------------------------------------- Colab
+colab = [
+    md('''
+# CS670 robust fine-tuning on FMoW-WILDS (Colab)
+
+Runtime -> Change runtime type -> **T4 GPU**. Run the cells top to bottom; pick a stage in the stage cell.
+
+**Code:** there is no GitHub remote. On the Mac run `git archive --format=zip -o code.zip HEAD` in the repo
+and upload `code.zip` to `MyDrive/cs670/code.zip` (or drag it into the Colab file pane at `/content/code.zip`).
+
+**Data:** the first session builds the compact dataset inside Colab (streams the 54 GB WILDS tarball, never
+stores it; ~20-40 min) and copies it to `MyDrive/cs670-fmow/compact/` (5.2 GB). Later sessions just copy
+it from Drive to local disk.
+
+**Persistence:** outputs and checkpoints are written straight to Drive (`MyDrive/cs670/`), so a dead session
+loses at most the current epoch. Rerunning the same stage resumes from `last.pt` and skips finished runs.
+Drive's free 15 GB: each finished FT run keeps `best.pt` + `final.pt` (~0.7 GB); `last.pt` (~1 GB) is
+deleted when a run finishes.
+'''),
+    code('''
+!nvidia-smi --query-gpu=name,memory.total --format=csv
+from google.colab import drive
+drive.mount("/content/drive")
+'''),
+    code('''
+# ---- paths ---------------------------------------------------------------------------------
+import os, shutil, zipfile, glob
+DRIVE = "/content/drive/MyDrive"
+DRIVE_DATA = f"{DRIVE}/cs670-fmow/compact"
+WORK = f"{DRIVE}/cs670"                # persisted outputs/checkpoints/features
+CODE = "/content/code"
+DATA = "/content/fmow/compact"         # local disk copy (fast random access)
+OUT, CKPT, FEAT = f"{WORK}/outputs", f"{WORK}/checkpoints", f"{WORK}/features"
+MAX_HOURS = None                       # e.g. 3.5 to stop cleanly (resumable) before Colab cuts you off
+os.makedirs(WORK, exist_ok=True)
+
+# ---- code: unzip code.zip (uploaded to Drive or to /content) ------------------------------
+src = next((p for p in [f"{WORK}/code.zip", "/content/code.zip"] if os.path.exists(p)), None)
+assert src, "upload code.zip (git archive --format=zip -o code.zip HEAD) to MyDrive/cs670/ or /content/"
+shutil.rmtree(CODE, ignore_errors=True)
+zipfile.ZipFile(src).extractall(CODE)
+inner = glob.glob(f"{CODE}/**/rft/__init__.py", recursive=True)[0]
+CODE = os.path.dirname(os.path.dirname(inner))
+%cd {CODE}
+!pip -q install -r requirements-cloud.txt
+!python -c "import torch, timm; print('torch', torch.__version__, 'timm', timm.__version__, 'cuda', torch.cuda.is_available())"
+'''),
+    md('''
+## Data bootstrap
+Copies the compact data from Drive if it is there; otherwise builds it here with `scripts/prepare_fmow.py`
+in a single streaming pass (split list from the committed `scripts/fmow_v1.1_metadata.parquet`,
+cross-checked against the tarball's own csvs; split counts are verified and must match WILDS), then
+saves it to Drive for later sessions.
+'''),
+    code('''
+import subprocess, shutil, os
+def have_data(d):
+    return os.path.exists(f"{d}/metadata.parquet") and all(
+        os.path.exists(f"{d}/images/{s}.zip") for s in ["train", "id_val", "id_test", "val", "test"])
+
+if have_data(DATA):
+    print("local data already present:", DATA)
+elif have_data(DRIVE_DATA):
+    print("copying compact data from Drive to local disk ...")
+    shutil.copytree(DRIVE_DATA, DATA, dirs_exist_ok=True)
+else:
+    free = shutil.disk_usage("/content").free / 1e9
+    print(f"free local disk: {free:.0f} GB")
+    assert free > 15, "need ~6 GB for the compact data plus room for features/outputs"
+    URL = "https://huggingface.co/datasets/pangwei/wilds-fmow/resolve/401e7c233898df2005ad4c680720407912f30854/fmow_v1.1.tar.gz"
+    cmd = (f"python scripts/prepare_fmow.py --tar {URL} --metadata scripts/fmow_v1.1_metadata.parquet "
+           f"--out {DATA} --meta_dir /content/fmow/meta --skip_wilds_check --workers {os.cpu_count()}")
+    print("$", cmd)
+    r = subprocess.run(cmd, shell=True)
+    assert r.returncode == 0, "prepare_fmow failed (see log above); nothing was copied to Drive"
+    print("saving compact data to Drive for later sessions ...")
+    shutil.copytree(DATA, DRIVE_DATA, dirs_exist_ok=True)
+assert have_data(DATA)
+import pandas as pd
+print(pd.read_parquet(f"{DATA}/metadata.parquet").split.value_counts())
+'''),
+    md('''
+## Run a stage
+Order: `benchmark` (once) -> `features` -> `lp` (both cheap; can also run on the Mac) -> `ft` and `lpft`
+(seed 0 over the lr grid) -> `analysis` (pick lr on id_val) -> `seeds` -> `wise` (per LP-FT seed) -> `analysis`.
+One stage per execution of the cell below. A Colab T4 runs one job at a time.
+'''),
+    code(STAGES),
+    code(stage_cell("")),
+]
+
+# ------------------------------------------------------------------------------- Kaggle
+kaggle = [
+    md('''
+# CS670 robust fine-tuning on FMoW-WILDS (Kaggle)
+
+Settings: Accelerator **GPU T4 x2**, Internet **on** (for the pretrained weights from the HF hub).
+
+**Inputs** (Add Input):
+1. the code: on the Mac `git archive --format=zip -o code.zip HEAD`, upload `code.zip` as a Kaggle dataset
+   (Kaggle unzips it; the cell below finds `rft/` anywhere under `/kaggle/input`).
+2. the data: either the compact dataset uploaded as a Kaggle dataset (folder with `metadata.parquet` +
+   `images/`), or, if none is attached, the bootstrap cell builds it into `/kaggle/working/fmow/compact`
+   (streams the WILDS tarball; then **Save Version** and attach this notebook's output as the data input
+   next time).
+3. optional: a previous version of this notebook's output, to resume unfinished runs (set `RESUME_FROM`).
+
+**Persistence:** everything under `/kaggle/working` (outputs, checkpoints, features) is kept when you
+**Save Version**. Kaggle sessions stop at 12 h; `MAX_HOURS = 11` stops cleanly before that and the
+rerun resumes from `last.pt`. T4 x2 = two jobs in parallel (`--gpus 0,1`).
+'''),
+    code('''
+!nvidia-smi --query-gpu=name,memory.total --format=csv
+import os, glob, shutil, subprocess
+WORK = "/kaggle/working"
+OUT, CKPT, FEAT = f"{WORK}/outputs", f"{WORK}/checkpoints", f"{WORK}/features"
+MAX_HOURS = 11
+RESUME_FROM = None   # e.g. "/kaggle/input/<this-notebook-output>" to continue unfinished runs
+
+inner = sorted(glob.glob("/kaggle/input/**/rft/__init__.py", recursive=True))
+assert inner, "attach the code dataset (code.zip from git archive)"
+src = os.path.dirname(os.path.dirname(inner[0]))
+CODE = f"{WORK}/code"
+shutil.rmtree(CODE, ignore_errors=True)
+shutil.copytree(src, CODE)
+%cd {CODE}
+!pip -q install -r requirements-cloud.txt
+!python -c "import torch, timm; print('torch', torch.__version__, 'timm', timm.__version__, 'gpus', torch.cuda.device_count())"
+
+if RESUME_FROM:
+    for d in ("outputs", "checkpoints", "features"):
+        if os.path.isdir(f"{RESUME_FROM}/{d}"):
+            shutil.copytree(f"{RESUME_FROM}/{d}", f"{WORK}/{d}", dirs_exist_ok=True)
+'''),
+    code('''
+# ---- data: attached dataset, else build it here ----------------------------------------------
+def have_data(d):
+    return os.path.exists(f"{d}/metadata.parquet") and all(
+        os.path.exists(f"{d}/images/{s}.zip") for s in ["train", "id_val", "id_test", "val", "test"])
+
+found = [os.path.dirname(p) for p in glob.glob("/kaggle/input/**/metadata.parquet", recursive=True)
+         if "rft" not in p and have_data(os.path.dirname(p))]
+if found:
+    DATA = found[0]   # read-only input; zips are opened read-only, nothing is written there
+elif have_data(f"{WORK}/fmow/compact"):
+    DATA = f"{WORK}/fmow/compact"
+else:
+    DATA = f"{WORK}/fmow/compact"
+    free = shutil.disk_usage(WORK).free / 1e9
+    print(f"free disk under {WORK}: {free:.0f} GB")
+    URL = "https://huggingface.co/datasets/pangwei/wilds-fmow/resolve/401e7c233898df2005ad4c680720407912f30854/fmow_v1.1.tar.gz"
+    cmd = (f"python scripts/prepare_fmow.py --tar {URL} --metadata scripts/fmow_v1.1_metadata.parquet "
+           f"--out {DATA} --meta_dir /tmp/fmow_meta --skip_wilds_check --workers {os.cpu_count()}")
+    print("$", cmd)
+    assert subprocess.run(cmd, shell=True).returncode == 0, "prepare_fmow failed"
+print("DATA =", DATA)
+import pandas as pd
+print(pd.read_parquet(f"{DATA}/metadata.parquet").split.value_counts())
+'''),
+    code(STAGES),
+    code(stage_cell("--gpus 0,1")),
+]
+
+
+def main():
+    out = ROOT / "notebooks"
+    out.mkdir(exist_ok=True)
+    (out / "colab.ipynb").write_text(json.dumps(notebook(colab, "colab"), indent=1) + "\n")
+    (out / "kaggle.ipynb").write_text(json.dumps(notebook(kaggle, "kaggle"), indent=1) + "\n")
+    print("wrote", out / "colab.ipynb", out / "kaggle.ipynb")
+
+
+if __name__ == "__main__":
+    main()

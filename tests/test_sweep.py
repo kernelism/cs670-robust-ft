@@ -7,7 +7,7 @@ def _cfg(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(yaml.safe_dump(dict(
         backbone="test_vit", epochs=3, weight_decay=0.1,
-        lp_head="outputs/lp_test_vit{subset_tag}/head.pt",
+        lp_head="{out_dir}/lp_test_vit{subset_tag}/head.pt",
         grids=dict(ft=dict(lr=[1e-5, 3e-5, 1e-4]), lpft=dict(lr=[3e-6, 1e-5, 3e-5])),
     )))
     return p
@@ -40,3 +40,11 @@ def test_lpft_jobs_get_the_lp_head_and_subset_tag(tmp_path):
 def test_lr_override_restricts_grid(tmp_path):
     jobs = expand(_cfg(tmp_path), "ft", seeds=[0, 1, 2], lrs=[3e-5])
     assert len(jobs) == 3 and all("lr3e-05" in j["run"] for j in jobs)
+
+
+def test_lp_head_template_uses_the_out_dir_passed_through_to_finetune(tmp_path, capsys):
+    from rft.sweep import main
+
+    jobs = main([str(_cfg(tmp_path)), "--method", "lpft", "--list", "--", "--out_dir", "/drive/outputs"])
+    a = jobs[0]["argv"]
+    assert a[a.index("--init_head") + 1] == "/drive/outputs/lp_test_vit/head.pt"

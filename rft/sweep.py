@@ -59,7 +59,8 @@ def main(argv=None):
     g.add_argument("--all", action="store_true")
     ap.add_argument("--gpus", help="comma list; run jobs in parallel, one per GPU")
     a = ap.parse_args(argv)
-    jobs = expand(a.config, a.method, a.seeds, a.lr, a.train_subset)
+    out_dir = extra[extra.index("--out_dir") + 1] if "--out_dir" in extra else "outputs"
+    jobs = expand(a.config, a.method, a.seeds, a.lr, a.train_subset, out_dir=out_dir)
     if a.list:
         for i, j in enumerate(jobs):
             print(i, "python -m rft.finetune " + " ".join(j["argv"] + extra))
