@@ -17,6 +17,14 @@ installed `wilds` package when it is importable.
 Run with an isolated env, e.g.
   ~/data/fmow/.venv/bin/python -I scripts/prepare_fmow.py \
       --tar ~/data/fmow/raw/fmow_v1.1.tar.gz --out ~/data/fmow/compact
+
+Single streaming pass straight from the URL (Colab: no 54 GB tarball on disk). The csvs sit at
+the *end* of the tar, so the split list comes from the committed metadata file
+(scripts/fmow_v1.1_metadata.parquet, a copy of the verified metadata.parquet); the csvs are
+captured when the stream reaches them and the splits are rebuilt from them and compared row by
+row before anything is written:
+  python scripts/prepare_fmow.py --tar URL --metadata scripts/fmow_v1.1_metadata.parquet \
+      --out /content/fmow/compact --meta_dir /content/fmow/meta --skip_wilds_check
 """
 from __future__ import annotations
 
@@ -37,6 +45,8 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
+FMOW_URL = ("https://huggingface.co/datasets/pangwei/wilds-fmow/resolve/"
+            "401e7c233898df2005ad4c680720407912f30854/fmow_v1.1.tar.gz")
 SPLITS = ["train", "id_val", "id_test", "val", "test"]
 EXPECTED = {"train": 76_863, "id_val": 11_483, "id_test": 11_327, "val": 19_915, "test": 22_108}
 SIZE = (224, 224)
@@ -53,6 +63,55 @@ def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+# ------------------------------------------------------------------------ streams
+class HTTPStream(io.RawIOBase):
+    """Read-only byte stream over HTTP(S) that reconnects with a Range request after a network
+    error, so a dropped connection does not restart a 54 GB pass."""
+
+    def __init__(self, url: str, retries: int = 50):
+        self.url, self.retries, self.pos, self.resp, self.total = url, retries, 0, None, None
+        self._open()
+
+    def _open(self):
+        import urllib.request
+        req = urllib.request.Request(self.url, headers={"User-Agent": "prepare_fmow"})
+        if self.pos:
+            req.add_header("Range", f"bytes={self.pos}-")
+        self.resp = urllib.request.urlopen(req, timeout=60)
+        if self.pos and self.resp.status != 206:
+            raise IOError(f"server ignored Range request (status {self.resp.status})")
+        length = self.resp.headers.get("Content-Length")
+        if self.total is None and length is not None:
+            self.total = self.pos + int(length)
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        for attempt in range(self.retries):
+            try:
+                n = self.resp.readinto(b)
+                if n == 0 and len(b) and self.total is not None and self.pos < self.total:
+                    raise IOError(f"connection closed early ({self.pos:,}/{self.total:,} bytes)")
+                self.pos += n
+                return n
+            except Exception as e:  # network hiccup: reconnect where we stopped
+                log(f"stream error at byte {self.pos:,} ({e}); reconnect {attempt + 1}/{self.retries}")
+                time.sleep(min(60, 2 ** attempt))
+                try:
+                    self._open()
+                except Exception as e2:
+                    log(f"reconnect failed: {e2}")
+        raise IOError(f"giving up on {self.url} at byte {self.pos:,}")
+
+
+def open_tar_stream(src):
+    src = str(src)
+    if src.startswith(("http://", "https://")):
+        return tarfile.open(fileobj=io.BufferedReader(HTTPStream(src), buffer_size=1 << 22), mode="r|gz")
+    return tarfile.open(Path(src).expanduser(), "r|gz")
+
+
 # --------------------------------------------------------------------------- meta
 def stage_meta(tar_path: Path, meta_dir: Path) -> None:
     meta_dir.mkdir(parents=True, exist_ok=True)
@@ -61,7 +120,7 @@ def stage_meta(tar_path: Path, meta_dir: Path) -> None:
         return
     t0 = time.time()
     found = set()
-    with tarfile.open(tar_path, "r|gz") as tf:
+    with open_tar_stream(tar_path) as tf:
         for m in tf:
             name = os.path.basename(m.name)
             if m.isfile() and name in META_FILES and "/" not in m.name.lstrip("./"):
@@ -135,8 +194,31 @@ def _convert(idx: int, png: bytes) -> tuple[int, bytes | None, str, float]:
     return idx, jpg, mode, mad
 
 
-def stage_convert(tar_path: Path, out: Path, meta_dir: Path, workers: int) -> None:
-    df, regions = build_metadata(meta_dir)
+def _regions_from(df: pd.DataFrame) -> list[str]:
+    r = df.drop_duplicates("region").sort_values("region")
+    assert (r["region"].to_numpy() == np.arange(len(r))).all(), "region ids must be 0..R-1"
+    return r["region_name"].tolist()
+
+
+def check_against_csvs(df: pd.DataFrame, meta_dir: Path) -> None:
+    """The committed split list must equal the one rebuilt from the tar's own csvs."""
+    ref, _ = build_metadata(meta_dir)
+    cols = ["idx", "split", "y", "category", "region", "region_name", "year"]
+    a = df[cols].sort_values("idx").reset_index(drop=True)
+    b = ref[cols].sort_values("idx").reset_index(drop=True)
+    if len(a) != len(b) or not all((a[c].astype(str).values == b[c].astype(str).values).all() for c in cols):
+        sys.exit("STOP: committed metadata differs from the splits rebuilt from rgb_metadata.csv")
+    log(f"committed metadata == splits rebuilt from the tar's csvs ({len(a)} rows)")
+
+
+def stage_convert(tar_path, out: Path, meta_dir: Path, workers: int, metadata: Path | None = None) -> None:
+    if metadata:
+        df = pd.read_parquet(metadata)
+        regions = _regions_from(df)
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        log(f"split list from {metadata}; capturing {META_FILES} from the stream for the cross-check")
+    else:
+        df, regions = build_metadata(meta_dir)
     want = dict(zip(df["idx"].tolist(), df["split"].tolist()))
     log(f"{len(want)} images wanted across {len(SPLITS)} splits")
 
@@ -161,10 +243,15 @@ def stage_convert(tar_path: Path, out: Path, meta_dir: Path, workers: int) -> No
             mads.append((idx, mad))
             modes[mode] = modes.get(mode, 0) + 1
 
-    with ProcessPoolExecutor(max_workers=workers) as ex, tarfile.open(tar_path, "r|gz") as tf:
+    with ProcessPoolExecutor(max_workers=workers) as ex, open_tar_stream(tar_path) as tf:
         pending = set()
         for m in tf:
             seen += 1
+            base = os.path.basename(m.name)
+            if metadata and m.isfile() and base in META_FILES and "/" not in m.name.lstrip("./"):
+                (meta_dir / base).write_bytes(tf.extractfile(m).read())
+                log(f"captured {base} ({m.size} bytes)")
+                continue
             mm = IMG_RE.search(m.name)
             if not (m.isfile() and mm):
                 continue
@@ -181,6 +268,10 @@ def stage_convert(tar_path: Path, out: Path, meta_dir: Path, workers: int) -> No
 
     for z in zips.values():
         z.close()
+    if metadata:
+        if not all((meta_dir / f).exists() for f in META_FILES):
+            sys.exit(f"STOP: {META_FILES} not found in the stream; cannot cross-check the split list")
+        check_against_csvs(df, meta_dir)
     missing = set(want) - done
     if missing:
         sys.exit(f"{len(missing)} wanted images not found in tar, e.g. {sorted(missing)[:10]}; "
@@ -240,7 +331,7 @@ def wilds_split_check(meta_dir: Path, df: pd.DataFrame, regions: list[str]) -> s
     return f"OK: WILDS FMoWDataset gives identical idx/split/y/region/year for all {len(ref)} rows; {counts}"
 
 
-def stage_verify(out: Path, meta_dir: Path, n_decode: int = 200) -> dict:
+def stage_verify(out: Path, meta_dir: Path, n_decode: int = 200, wilds_check: bool = True) -> dict:
     df = pd.read_parquet(out / "metadata.parquet")
     _, regions = build_metadata(meta_dir)
     ok = True
@@ -258,7 +349,16 @@ def stage_verify(out: Path, meta_dir: Path, n_decode: int = 200) -> dict:
           f"{(df['category'] == df['y'].map(lambda i: classes[i])).all()}")
     ok &= len(classes) == 62 and classes == CATEGORIES
 
-    print("WILDS cross-check:", (res := wilds_split_check(meta_dir, df, regions)))
+    if wilds_check:
+        try:
+            res = wilds_split_check(meta_dir, df, regions)
+        except AssertionError:
+            raise
+        except Exception as e:  # e.g. wilds installed but incompatible with pandas 2
+            res = f"skipped (wilds check could not run: {type(e).__name__}: {e})"
+    else:
+        res = "skipped (--skip_wilds_check)"
+    print("WILDS cross-check:", res)
 
     rng = random.Random(0)
     sizes = {}
@@ -301,18 +401,23 @@ def stage_verify(out: Path, meta_dir: Path, n_decode: int = 200) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tar", type=Path, default=Path("~/data/fmow/raw/fmow_v1.1.tar.gz").expanduser())
+    ap.add_argument("--tar", default=str(Path("~/data/fmow/raw/fmow_v1.1.tar.gz").expanduser()),
+                    help=f"local tarball path or an http(s) URL to stream (official mirror: {FMOW_URL})")
+    ap.add_argument("--metadata", type=Path,
+                    help="committed split list (scripts/fmow_v1.1_metadata.parquet): single pass, no meta stage")
+    ap.add_argument("--skip_wilds_check", action="store_true",
+                    help="skip the optional cross-check against the wilds package (needs pandas 1.x)")
     ap.add_argument("--out", type=Path, default=Path("~/data/fmow/compact").expanduser())
     ap.add_argument("--meta_dir", type=Path, default=Path("~/data/fmow/raw/meta").expanduser())
     ap.add_argument("--stage", choices=["meta", "convert", "verify", "all"], default="all")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = ap.parse_args()
-    if a.stage in ("meta", "all"):
+    if a.stage in ("meta", "all") and not a.metadata:
         stage_meta(a.tar, a.meta_dir)
     if a.stage in ("convert", "all"):
-        stage_convert(a.tar, a.out, a.meta_dir, a.workers)
+        stage_convert(a.tar, a.out, a.meta_dir, a.workers, a.metadata)
     if a.stage in ("verify", "all"):
-        sys.exit(0 if stage_verify(a.out, a.meta_dir)["ok"] else 1)
+        sys.exit(0 if stage_verify(a.out, a.meta_dir, wilds_check=not a.skip_wilds_check)["ok"] else 1)
 
 
 if __name__ == "__main__":
