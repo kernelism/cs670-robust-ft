@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+outputs/
+checkpoints/
+*.pt
+*.npy
+*.zip
+*.parquet
+.DS_Store
+.ipynb_checkpoints/
+features/

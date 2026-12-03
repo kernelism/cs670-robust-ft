@@ -1,0 +1,16 @@
+# Exact pins for the local Mac env (uv venv .venv --python 3.12; uv pip install -r requirements.txt).
+torch==2.15.0
+torchvision==0.29.2
+timm==1.0.31
+huggingface-hub==2.5.0
+safetensors==0.8.0
+scikit-learn==1.9.1
+numpy==2.5.5
+scipy==1.18.1
+pandas==3.1.2
+pyarrow==26.0.1
+pillow==13.0.0
+pyyaml==6.0.4
+tqdm==4.70.1
+matplotlib==3.11.2
+pytest==9.2.0

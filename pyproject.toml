@@ -1,0 +1,13 @@
+[project]
+name = "rft"
+version = "0.1.0"
+description = "Robust fine-tuning (LP, FT, LP-FT, WiSE-FT) on FMoW-WILDS for CLIP and DINOv2"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["rft"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]

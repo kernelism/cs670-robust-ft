@@ -1,0 +1,4 @@
+# Kaggle / Colab: keep the platform's preinstalled CUDA torch, torchvision, numpy,
+# pandas, pyarrow, scikit-learn and matplotlib (reinstalling them breaks the image or
+# costs minutes). Only pin what the pipeline needs that the images may lack or ship old.
+timm==1.0.31
