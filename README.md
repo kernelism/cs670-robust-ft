@@ -15,7 +15,7 @@ Plan and binding definitions: `PLAN.md`. Compute estimates: `BUDGET.md`.
 | `rft/wise.py` | WiSE-FT interpolation over every parameter, alpha in {0, 0.1, ..., 1} |
 | `rft/evaluate.py` | writes `outputs/<run>/preds_<split>.parquet` (idx, split, y, pred, logits) |
 | `rft/metrics.py`, `rft/analysis.py` | all metrics and the drift analysis, from the preds files only |
-| `rft/sweep.py` | YAML grid -> finetune jobs (sequential, or one per GPU) |
+| `rft/sweep.py` | YAML grid -> finetune jobs (sequential, or one per GPU), one shared deadline, per-job summary |
 | `configs/*.yaml` | HP grids and defaults, with where each default comes from |
 | `scripts/prepare_fmow.py` | builds the compact data (from a local tarball or streamed from the URL) |
 | `scripts/benchmark.py` | train/inference img/s and peak memory per backbone |
@@ -60,6 +60,14 @@ python -m rft.wise --backbone dinov2_vitb14 --lp_head outputs/lp_dinov2_vitb14_n
 # 6. analysis: tables + figures
 python -m rft.analysis --outputs outputs --out analysis
 ```
+Sweeps: each job runs as a subprocess logging to `sweep_<run>.log` (sequential mode also echoes it).
+`--max_hours H` (counted from the sweep's start; also accepted after `--`) or `--deadline <unix time>`
+becomes one absolute deadline passed to every job as `finetune --deadline`, so the third job of a
+two-GPU sweep does not get a fresh budget. A job that would start with under `--min_start_minutes`
+(default 10) left is not started. The sweep ends with a table of run, status and log path; statuses are
+`done`, `stopped-at-deadline` (resumable from `last.pt`), `deferred` (not started), `stopped`
+(`--stop_after_epochs`) and `failed`. Any failure prints the tail of that job's log and makes the sweep
+exit nonzero, after the other jobs have run.
 Single runs: `python -m rft.finetune --config configs/dinov2_vitb14.yaml --method lpft --lr 1e-5 --seed 0 --init_head outputs/lp_dinov2_vitb14/head.pt`.
 `--method` is explicit whenever `--init_head` is given: `lpft` (LP head) or `ft_zs` (zero-shot head, CLIP);
 `ft` always trains a random head. The head's path and content hash go into `run.json` and `best.pt`.
@@ -67,7 +75,8 @@ Rerunning a run name resumes or skips it only if its saved config matches the re
 method, lr, weight decay, epochs, effective batch, warmup, clip, seed, subset, init-head hash, LoRA);
 otherwise it stops and names the differing keys. Micro-batch, checkpointing, workers and paths may change.
 Useful flags: `--batch_size` (micro-batch; `--effective_batch` stays 128 via accumulation),
-`--grad_checkpointing`, `--max_hours` (stop cleanly before a session limit), `--lora_rank`
+`--grad_checkpointing`, `--deadline <unix time>` / `--max_hours` (from this session's start): stop cleanly
+before an epoch that would end after it, with `stop_reason` in `run.json`, `--lora_rank`
 (fallback only; if used, use it for every method of that backbone), `--keep_epoch_ckpts`.
 
 External heads (e.g. CLIP zero-shot): write the 62 x 512 class-embedding matrix (times the logit
@@ -109,8 +118,12 @@ runs headless for up to 12 h, so each commit runs several stages in sequence.
 3. Set `STAGES` in the stage cell, e.g. `["ft", "lpft"]` (run in order, stopping on the first failure;
    a single string also works), then Save Version -> Save & Run All (Commit).
    - `MAX_HOURS = 11` is the budget for the whole commit, counted from the setup cell (so it includes the
-     data build). Finetune stages get the hours left as `--max_hours` and stop cleanly (resumable);
-     stages are skipped with a message once under 0.25 h is left.
+     data build). It becomes one absolute deadline, `T0 + MAX_HOURS`, passed to every sweep as
+     `--deadline`: every job stops cleanly (resumable) before an epoch that would end after it, jobs that
+     would start with under 10 min left are deferred, and stages are skipped with a message once under
+     0.25 h is left.
+   - A sweep with a failed job fails its stage (after its other jobs ran); the sweep's own table lists each
+     job as done / stopped-at-deadline / deferred / failed with its log path, plus the failed logs' tails.
    - Disk use of `/kaggle/working` is printed before and after each stage, with a loud warning above
      17 GB (the built data alone is ~5.5 GB).
    - The commit ends with a summary: each stage's status and elapsed time, plus `analysis/runs.csv`

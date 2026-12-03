@@ -50,6 +50,7 @@ stages = [STAGES] if isinstance(STAGES, str) else list(STAGES)
 if any(s not in VALID for s in stages):
     raise SystemExit(f"unknown stage in {stages}; valid: {' | '.join(VALID)}")
 T_START = globals().get("T0") or time.time()   # MAX_HOURS budgets everything since T0 (setup cell)
+DEADLINE = T_START + MAX_HOURS * 3600 if MAX_HOURS else None   # one absolute deadline for the whole commit
 MIN_HOURS = 0.25                               # skip remaining stages when less than this is left
 DISK_DIR, DISK_WARN_GB = __DISK__, 17          # Kaggle saves at most 20 GB of /kaggle/working
 cfg = f"configs/{BACKBONE}.yaml"
@@ -58,11 +59,11 @@ tag = f"_n{TRAIN_SUBSET}" if TRAIN_SUBSET else ""
 common = f"--data_dir {DATA} --out_dir {OUT}"
 
 def hours_left():
-    return MAX_HOURS - (time.time() - T_START) / 3600 if MAX_HOURS else None
+    return (DEADLINE - time.time()) / 3600 if DEADLINE else None
 
-def hours():   # finetune stops cleanly (resumable) before an epoch that would overrun the budget
-    left = hours_left()
-    return f"--max_hours {left:.2f}" if left is not None else ""
+def deadline():   # every job of every sweep gets the same DEADLINE: finetune stops cleanly (resumable) before
+    # an epoch that would end after it, and sweep defers jobs that would start with < 10 min left
+    return f"--deadline {DEADLINE:.0f}" if DEADLINE else ""
 
 def sh(cmd):
     print("$", cmd, flush=True)
@@ -96,15 +97,15 @@ def run_stage(STAGE):
         sh(f"python -m rft.linear_probe --backbone {BACKBONE} --features_dir {FEAT}/{BACKBONE} {common} {sub}")
     elif STAGE in ("ft", "lpft", "ft_zs"):
         idx = " ".join(map(str, GRID_INDEX))
-        sh(f"python -m rft.sweep {cfg} --method {STAGE} --index {idx} {sub} __GPUS__ "
-           f"-- {common} --ckpt_dir {CKPT} {hours()} {EXTRA}")
+        sh(f"python -m rft.sweep {cfg} --method {STAGE} --index {idx} {sub} __GPUS__ {deadline()} "
+           f"-- {common} --ckpt_dir {CKPT} {EXTRA}")
     elif STAGE == "seeds":     # extra seeds at each method's own selected lr
         if not isinstance(BEST_LR, dict) or not BEST_LR or not set(BEST_LR) <= {"ft", "lpft", "ft_zs"}:
             raise SystemExit('BEST_LR must be a per-method dict, e.g. {"ft": 3e-5, "lpft": 1e-5}, '
                              'with each lr taken from analysis/selected.csv')
         for method, lr in BEST_LR.items():
             sh(f"python -m rft.sweep {cfg} --method {method} --lr {lr} --seeds {' '.join(map(str, SEEDS))} --all "
-               f"{sub} __GPUS__ -- {common} --ckpt_dir {CKPT} {hours()} {EXTRA}")
+               f"{sub} __GPUS__ {deadline()} -- {common} --ckpt_dir {CKPT} {EXTRA}")
     elif STAGE == "wise":      # theta0 = pretrained + LP head, theta1 = the LP-FT run's best.pt
         sh(f"python -m rft.wise --backbone {BACKBONE} --lp_head {OUT}/lp_{BACKBONE}{tag}/head.pt "
            f"--ft_ckpt {CKPT}/{WISE_RUN}/best.pt --run wise_{WISE_RUN} {common}")
@@ -180,7 +181,8 @@ WORK = f"{DRIVE}/cs670"                # persisted outputs/checkpoints/features
 CODE = "/content/code"
 DATA = "/content/fmow/compact"         # local disk copy (fast random access)
 OUT, CKPT, FEAT = f"{WORK}/outputs", f"{WORK}/checkpoints", f"{WORK}/features"
-MAX_HOURS = None                       # e.g. 3.5 to stop cleanly (resumable) before Colab cuts you off
+MAX_HOURS = None                       # e.g. 3.5: one deadline 3.5 h after the stage cell starts; jobs stop
+                                       #   cleanly (resumable) before it
 os.makedirs(WORK, exist_ok=True)
 
 # ---- code: unzip code.zip (uploaded to Drive or to /content) ------------------------------
@@ -256,9 +258,12 @@ Settings: Accelerator **GPU T4 x2**, Internet **on** (for the pretrained weights
 
 **Persistence:** Kaggle keeps `/kaggle/working` (outputs, checkpoints, features, up to 20 GB) only from
 **Save Version -> Save & Run All (Commit)**, which runs headless for up to 12 h. So each commit runs a list
-of `STAGES` in order, stopping on the first failure. `MAX_HOURS = 11` is the budget for the whole commit:
-finetune stages get the hours left as `--max_hours` (they stop cleanly; the next version resumes from
-`last.pt`), and stages are skipped when under 0.25 h is left. Each stage prints disk use of
+of `STAGES` in order, stopping on the first failure. `MAX_HOURS = 11` is the budget for the whole commit,
+counted from the setup cell: it becomes one absolute deadline (`T0 + MAX_HOURS`) that every finetune job
+gets as `--deadline`, so a job that starts late cannot overrun the session. Jobs stop cleanly before an
+epoch that would end after it (the next version resumes from `last.pt`); jobs that would start with under
+10 min left are deferred; stages are skipped when under 0.25 h is left. Each sweep ends with a per-job
+table (done / stopped-at-deadline / deferred / failed) and fails the stage if any job failed. Each stage prints disk use of
 `/kaggle/working` before and after; the commit ends with a summary. T4 x2 = two jobs in parallel (`--gpus 0,1`).
 
 **Version chain:** v1 builds the data and runs `features`, `lp`, `benchmark` (the default `STAGES`).

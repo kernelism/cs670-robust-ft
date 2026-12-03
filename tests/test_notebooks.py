@@ -110,18 +110,32 @@ def test_kaggle_default_stages_and_budget():
     assert "MAX_HOURS = 11" in src
 
 
-def test_max_hours_is_a_budget_for_the_whole_commit(monkeypatch, tmp_path):
-    # features takes 5 h, so ft gets the remaining 6 h of MAX_HOURS = 11
-    cmds = _run_stage("kaggle.ipynb", monkeypatch, step_hours=5, MAX_HOURS=11, STAGES=["features", "ft"],
-                      **_ns("kaggle.ipynb", tmp_path))
-    assert "--max_hours 6.00" in cmds[1]
+def _sweep_deadline(cmd):
+    head = cmd.split(" -- ")[0]          # a sweep flag, shared by every job it launches
+    assert "--max_hours" not in cmd
+    return float(head.split("--deadline ")[1].split()[0])
 
 
-def test_budget_counts_time_before_the_stage_cell(monkeypatch, tmp_path):
-    # data build etc. used 10.5 h since T0
+def test_max_hours_is_one_absolute_deadline_for_the_whole_commit(monkeypatch, tmp_path):
+    # features takes 5 h, then ft and seeds both get the same deadline: start + 11 h
+    t0 = 1_000_000.0
+    cmds = _run_stage("kaggle.ipynb", monkeypatch, step_hours=5, MAX_HOURS=11, STAGES=["features", "ft", "seeds"],
+                      BEST_LR={"ft": 1e-4}, **_ns("kaggle.ipynb", tmp_path))
+    assert "rft.sweep" in cmds[1] and "rft.sweep" in cmds[2]
+    assert _sweep_deadline(cmds[1]) == _sweep_deadline(cmds[2]) == t0 + 11 * 3600
+
+
+def test_deadline_counts_time_before_the_stage_cell(monkeypatch, tmp_path):
+    # data build etc. used 10.5 h since T0, so the deadline is 0.5 h away
     cmds = _run_stage("kaggle.ipynb", monkeypatch, T0_AGO=10.5, MAX_HOURS=11, STAGES=["lpft"],
                       **_ns("kaggle.ipynb", tmp_path))
-    assert "--max_hours 0.50" in cmds[0]
+    assert _sweep_deadline(cmds[0]) == 1_000_000.0 + 0.5 * 3600
+
+
+@pytest.mark.parametrize("name", NOTEBOOKS)
+def test_no_deadline_without_max_hours(name, monkeypatch, tmp_path):
+    cmds = _run_stage(name, monkeypatch, STAGES="ft", **_ns(name, tmp_path))
+    assert "--deadline" not in cmds[0] and "--max_hours" not in cmds[0]
 
 
 def test_stages_are_skipped_when_under_a_quarter_hour_is_left(monkeypatch, tmp_path, capsys):

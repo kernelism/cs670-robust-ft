@@ -158,3 +158,28 @@ def test_resume_may_change_the_micro_batch(contract, tmp_path):
     finetune_main(_args(contract, tmp_path, "r", "--stop_after_epochs", "1"))
     out = finetune_main(_args(contract, tmp_path, "r", "--batch_size", "4"))
     assert out["status"] == "done"
+
+
+def test_deadline_reached_uses_the_recent_epoch_time():
+    from rft.finetune import deadline_reached
+
+    hist = [dict(seconds=100.0)]
+    assert not deadline_reached(1000.0, None, hist)
+    assert deadline_reached(1000.0, 1000.0, [])           # already past: stop even with no estimate
+    assert not deadline_reached(1000.0, 1200.0, [])       # no estimate yet: start the first epoch
+    assert not deadline_reached(1000.0, 1111.0, hist)     # 1.1 x 100 s fits
+    assert deadline_reached(1000.0, 1109.0, hist)         # it does not
+
+
+def test_absolute_deadline_stops_cleanly_and_the_run_resumes(contract, tmp_path):
+    import time
+
+    finetune_main(_args(contract, tmp_path, "dl", "--stop_after_epochs", "1"))
+    out = finetune_main(_args(contract, tmp_path, "dl", "--deadline", f"{time.time() - 1:.0f}"))
+    meta = json.loads((tmp_path / "outputs" / "dl" / "run.json").read_text())
+    assert out["status"] == meta["status"] == "incomplete"
+    assert meta["stop_reason"] == "deadline" and meta["epoch"] == 1
+    assert (tmp_path / "ckpt" / "dl" / "last.pt").exists() and not (tmp_path / "ckpt" / "dl" / "final.pt").exists()
+    done = finetune_main(_args(contract, tmp_path, "dl", "--deadline", f"{time.time() + 3600:.0f}"))
+    assert done["status"] == "done"
+    assert json.loads((tmp_path / "outputs" / "dl" / "run.json").read_text())["stop_reason"] is None

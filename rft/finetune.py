@@ -8,6 +8,8 @@ AdamW, linear warmup + cosine decay (per optimizer step), grad clipping, gradien
 to a fixed --effective_batch whatever the micro --batch_size. id_val accuracy after every epoch
 selects the checkpoint (best.pt); final.pt is the last epoch. last.pt holds the full training
 state and is rewritten (atomically) every epoch, so rerunning the same command resumes.
+--deadline (absolute unix time) and --max_hours (from this session's start) stop the run cleanly before
+an epoch that would end after them; run.json then says status=incomplete with the stop_reason.
 After training, best.pt is evaluated on --eval_splits -> outputs/<run>/preds_<split>.parquet.
 """
 from __future__ import annotations
@@ -48,7 +50,8 @@ DEFAULTS = dict(
     eval_splits=list(EVAL_SPLITS),
     eval_batch_size=None,
     num_workers=None,
-    max_hours=None,
+    max_hours=None,         # hours from this session's start
+    deadline=None,          # absolute unix time; rft.sweep passes one shared deadline to all its jobs
     stop_after_epochs=None,
     keep_epoch_ckpts=False,
     keep_last=False,        # last.pt (weights + AdamW state, ~1 GB) is deleted once the run is done
@@ -70,6 +73,19 @@ def make_lr_lambda(warmup: int, total: int):
         return 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
 
     return f
+
+
+def deadline_reached(now: float, deadline: float | None, history: list) -> bool:
+    """True if the next epoch should not start: the deadline has passed, or 1.1x the mean of the last
+    (up to) 3 epochs would overrun it. With no epoch timed yet, only a passed deadline stops."""
+    if deadline is None:
+        return False
+    if now >= deadline:
+        return True
+    if not history:
+        return False
+    per_epoch = float(np.mean([h["seconds"] for h in history[-3:]]))
+    return now + 1.1 * per_epoch > deadline
 
 
 def setup_model(cfg: dict):
@@ -176,17 +192,23 @@ def train(cfg: dict) -> dict:
           f"steps/epoch={steps_per_epoch} total={total_steps} warmup={warmup}", flush=True)
 
     t_session = time.time()
+    limits = []
+    if cfg.get("deadline"):
+        limits.append((float(cfg["deadline"]), "deadline"))
+    if cfg.get("max_hours"):
+        limits.append((t_session + float(cfg["max_hours"]) * 3600, "max_hours"))
+    deadline, limit_name = min(limits) if limits else (None, None)
     epochs_this_session = 0
-    status = "done"
+    status, stop_reason = "done", None
     for epoch in range(state["epoch"] + 1, cfg["epochs"] + 1):
-        if cfg.get("max_hours") and state["history"]:
-            per_epoch = np.mean([h["seconds"] for h in state["history"][-3:]])
-            if (time.time() - t_session + 1.1 * per_epoch) / 3600 > cfg["max_hours"]:
-                status = "incomplete"
-                print(f"[{run}] stopping before epoch {epoch}: max_hours={cfg['max_hours']} would be exceeded")
-                break
+        if deadline_reached(time.time(), deadline, state["history"]):
+            status, stop_reason = "incomplete", limit_name
+            print(f"[{run}] stopping before epoch {epoch}: it would end after the {limit_name} "
+                  f"({time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(deadline))}); rerun to resume from last.pt",
+                  flush=True)
+            break
         if cfg.get("stop_after_epochs") and epochs_this_session >= cfg["stop_after_epochs"]:
-            status = "incomplete"
+            status, stop_reason = "incomplete", "stop_after_epochs"
             break
         t0 = time.time()
         epoch_seed = int(cfg["seed"]) * 10007 + epoch  # same shuffle + flips on resume
@@ -250,8 +272,8 @@ def train(cfg: dict) -> dict:
             (ck_dir / "last.pt").unlink()
     else:
         status = "incomplete"
-    write_json(dict(info, status=status, **state), run_dir / "run.json")
-    return dict(status=status, run=run, **state)
+    write_json(dict(info, status=status, stop_reason=stop_reason, **state), run_dir / "run.json")
+    return dict(status=status, stop_reason=stop_reason, run=run, **state)
 
 
 def build_parser():
@@ -279,7 +301,10 @@ def build_parser():
     ap.add_argument("--eval_splits", nargs="+")
     ap.add_argument("--eval_batch_size", type=int)
     ap.add_argument("--num_workers", type=int)
-    ap.add_argument("--max_hours", type=float, help="stop cleanly (resumable) before an epoch that would overrun")
+    ap.add_argument("--max_hours", type=float,
+                    help="hours from this session's start; stop cleanly (resumable) before an epoch that would overrun")
+    ap.add_argument("--deadline", type=float,
+                    help="absolute unix time; stop cleanly (resumable) before an epoch that would end after it")
     ap.add_argument("--stop_after_epochs", type=int, help="end this session after k epochs (testing resume)")
     ap.add_argument("--keep_epoch_ckpts", action="store_true", default=None)
     ap.add_argument("--keep_last", action="store_true", default=None, help="keep last.pt after the run is done")
