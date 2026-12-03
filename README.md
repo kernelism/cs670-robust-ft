@@ -96,16 +96,35 @@ use it with `python -m rft.evaluate --head` or as WiSE theta0 via `rft.wise --lp
    The data cell copies `MyDrive/cs670-fmow/compact/` to local disk, or, the first time, builds it in
    Colab by streaming the WILDS tarball (no 54 GB file on disk; one pass; reconnects on network
    drops) and saves it to Drive.
-3. Pick `STAGE` in the stage cell and run it (the `seeds` stage takes `BEST_LR` as a per-method dict,
+3. Set `STAGES` in the stage cell (a list run in order, stopping on the first failure) and run it (the `seeds` stage takes `BEST_LR` as a per-method dict,
    e.g. `{"ft": 3e-5, "lpft": 1e-5}`, read from `analysis/selected.csv`). Outputs/checkpoints go straight to `MyDrive/cs670/`,
    so rerunning after a disconnect resumes.
 
 ## Kaggle
+Kaggle keeps `/kaggle/working` (max 20 GB) only from **Save Version -> Save & Run All (Commit)**, which
+runs headless for up to 12 h, so each commit runs several stages in sequence.
+
 1. Upload `code.zip` as a dataset; optionally upload the compact data folder as another dataset.
-2. Import `notebooks/kaggle.ipynb`, GPU T4 x2, Internet on, attach the dataset(s), run.
-   Without a data dataset the notebook builds it into `/kaggle/working/fmow/compact`; Save Version and
-   attach that output next time. `ft`/`lpft`/`seeds` stages run two jobs at once (`--gpus 0,1`).
-3. To resume after the 12 h limit, attach the previous version's output and set `RESUME_FROM`.
+2. Import `notebooks/kaggle.ipynb`, GPU T4 x2, Internet on, attach the dataset(s).
+3. Set `STAGES` in the stage cell, e.g. `["ft", "lpft"]` (run in order, stopping on the first failure;
+   a single string also works), then Save Version -> Save & Run All (Commit).
+   - `MAX_HOURS = 11` is the budget for the whole commit, counted from the setup cell (so it includes the
+     data build). Finetune stages get the hours left as `--max_hours` and stop cleanly (resumable);
+     stages are skipped with a message once under 0.25 h is left.
+   - Disk use of `/kaggle/working` is printed before and after each stage, with a loud warning above
+     17 GB (the built data alone is ~5.5 GB).
+   - The commit ends with a summary: each stage's status and elapsed time, plus `analysis/runs.csv`
+     if it exists.
+   - `ft`/`lpft`/`seeds` stages run two jobs at once (`--gpus 0,1`).
+
+Version chain:
+- **v1**: no data dataset attached, so the notebook builds the data into `/kaggle/working/fmow/compact`
+  and runs the default `STAGES = ["features", "lp", "benchmark"]`.
+- **v2, v3, ...**: attach the previous version's output as an input (it supplies the data, read-only,
+  and the finished work), set `RESUME_FROM = "/kaggle/input/<previous output>"` (copies its `outputs/`,
+  `checkpoints/`, `features/` into `/kaggle/working`; unfinished runs resume from `last.pt`), and set
+  `STAGES` to the next stages, e.g. `["ft", "lpft"]`, then `["analysis"]`, then `["seeds", "analysis"]`.
+  Upload a fresh `code.zip` if the code changed; the previous output's own copy of the code is ignored.
 
 Notebooks are generated: edit `scripts/make_notebooks.py`, then `python scripts/make_notebooks.py`
 (a test fails if the committed notebooks are stale).

@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -25,29 +27,125 @@ def _stage_cell(name):
     return "".join(nb["cells"][-1]["source"])
 
 
-def _run_stage(name, monkeypatch, **ns):
+def _run_stage(name, monkeypatch, fail_on=None, step_hours=0.0, **ns):
+    """exec the stage cell with subprocess.run faked; each command advances a fake clock by step_hours."""
     cmds = []
+    clock = [1_000_000.0]
 
     class R:
         returncode = 0
 
-    monkeypatch.setattr(subprocess, "run", lambda cmd, shell=True: cmds.append(cmd) or R())
+    class Bad:
+        returncode = 1
+
+    def fake_run(cmd, shell=True):
+        cmds.append(cmd)
+        clock[0] += step_hours * 3600
+        return Bad() if fail_on and fail_on in cmd else R()
+
+    import time
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(time, "time", lambda: clock[0])
     base = dict(BACKBONE="dinov2_vitb14", TRAIN_SUBSET=40000, DATA="/d", OUT="/o", CKPT="/c", FEAT="/f",
-                MAX_HOURS=None, GRID_INDEX=[0], EXTRA="", BEST_LR=None, SEEDS=[1, 2], WISE_RUN=None)
+                WORK="/nonexistent-work", MAX_HOURS=None, GRID_INDEX=[0], EXTRA="", BEST_LR=None, SEEDS=[1, 2], WISE_RUN=None)
     base.update(ns)
+    if "T0_AGO" in base:
+        base["T0"] = clock[0] - base.pop("T0_AGO") * 3600
     exec(_stage_cell(name), base)
     return cmds
 
 
 def test_seeds_stage_rejects_a_single_lr(monkeypatch):
-    import pytest
-
     for name in ("colab.ipynb", "kaggle.ipynb"):
         with pytest.raises(SystemExit, match="per-method dict"):
-            _run_stage(name, monkeypatch, STAGE="seeds", BEST_LR=3e-5)
+            _run_stage(name, monkeypatch, STAGES="seeds", BEST_LR=3e-5)
 
 
 def test_seeds_stage_uses_each_methods_own_lr(monkeypatch):
-    cmds = _run_stage("colab.ipynb", monkeypatch, STAGE="seeds", BEST_LR={"ft": 1e-4, "lpft": 1e-5})
+    cmds = _run_stage("colab.ipynb", monkeypatch, STAGES="seeds", BEST_LR={"ft": 1e-4, "lpft": 1e-5})
     assert len(cmds) == 2
     assert "--method ft --lr 0.0001" in cmds[0] and "--method lpft --lr 1e-05" in cmds[1]
+
+
+NOTEBOOKS = ("colab.ipynb", "kaggle.ipynb")
+
+
+def _ns(name, tmp_path):
+    # kaggle reports disk use of WORK; analysis lives at OUT/../analysis
+    return dict(WORK=str(tmp_path), OUT=str(tmp_path / "outputs"))
+
+
+@pytest.mark.parametrize("name", NOTEBOOKS)
+def test_stages_run_in_order(name, monkeypatch, tmp_path):
+    cmds = _run_stage(name, monkeypatch, STAGES=["features", "lp", "benchmark"], **_ns(name, tmp_path))
+    assert len(cmds) == 3
+    assert "rft.features" in cmds[0] and "rft.linear_probe" in cmds[1] and "benchmark.py" in cmds[2]
+
+
+@pytest.mark.parametrize("name", NOTEBOOKS)
+def test_single_string_stage_still_works(name, monkeypatch, tmp_path):
+    cmds = _run_stage(name, monkeypatch, STAGES="lp", **_ns(name, tmp_path))
+    assert len(cmds) == 1 and "rft.linear_probe" in cmds[0]
+
+
+@pytest.mark.parametrize("name", NOTEBOOKS)
+def test_stops_on_first_failure_and_prints_summary(name, monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        _run_stage(name, monkeypatch, fail_on="rft.features", STAGES=["features", "lp"], **_ns(name, tmp_path))
+    out = capsys.readouterr().out
+    assert "summary" in out.lower()
+    assert "failed" in out and "not run" in out
+
+
+@pytest.mark.parametrize("name", NOTEBOOKS)
+def test_unknown_stage_is_rejected_before_anything_runs(name, monkeypatch, tmp_path):
+    with pytest.raises(SystemExit, match="unknown stage"):
+        _run_stage(name, monkeypatch, STAGES=["features", "lpp"], **_ns(name, tmp_path))
+
+
+def test_kaggle_default_stages_and_budget():
+    nb = json.loads((ROOT / "notebooks" / "kaggle.ipynb").read_text())
+    src = "".join("".join(c["source"]) for c in nb["cells"])
+    assert 'STAGES = ["features", "lp", "benchmark"]' in src
+    assert "MAX_HOURS = 11" in src
+
+
+def test_max_hours_is_a_budget_for_the_whole_commit(monkeypatch, tmp_path):
+    # features takes 5 h, so ft gets the remaining 6 h of MAX_HOURS = 11
+    cmds = _run_stage("kaggle.ipynb", monkeypatch, step_hours=5, MAX_HOURS=11, STAGES=["features", "ft"],
+                      **_ns("kaggle.ipynb", tmp_path))
+    assert "--max_hours 6.00" in cmds[1]
+
+
+def test_budget_counts_time_before_the_stage_cell(monkeypatch, tmp_path):
+    # data build etc. used 10.5 h since T0
+    cmds = _run_stage("kaggle.ipynb", monkeypatch, T0_AGO=10.5, MAX_HOURS=11, STAGES=["lpft"],
+                      **_ns("kaggle.ipynb", tmp_path))
+    assert "--max_hours 0.50" in cmds[0]
+
+
+def test_stages_are_skipped_when_under_a_quarter_hour_is_left(monkeypatch, tmp_path, capsys):
+    cmds = _run_stage("kaggle.ipynb", monkeypatch, step_hours=5.4, MAX_HOURS=11,
+                      STAGES=["features", "lp", "ft"], **_ns("kaggle.ipynb", tmp_path))
+    assert len(cmds) == 2
+    out = capsys.readouterr().out
+    assert "skipping" in out.lower() and "ft" in out
+    assert "skipped" in out
+
+
+def test_kaggle_reports_disk_use_and_warns_above_17gb(monkeypatch, tmp_path, capsys):
+    with open(tmp_path / "big.bin", "wb") as f:   # sparse: 18 GB apparent size, no real disk use
+        f.truncate(18 * 10**9)
+    _run_stage("kaggle.ipynb", monkeypatch, STAGES=["lp"], **_ns("kaggle.ipynb", tmp_path))
+    out = capsys.readouterr().out
+    assert "18.0 GB" in out
+    assert "WARNING" in out and "17 GB" in out
+
+
+def test_summary_prints_runs_csv_rows(monkeypatch, tmp_path, capsys):
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "runs.csv").write_text("run,id_test\nlp_dinov2_vitb14_n40000,0.5123\n")
+    _run_stage("kaggle.ipynb", monkeypatch, STAGES=["lp"], **_ns("kaggle.ipynb", tmp_path))
+    out = capsys.readouterr().out
+    assert "lp_dinov2_vitb14_n40000" in out and "0.5123" in out
+    assert "lp" in out and "ok" in out

@@ -28,8 +28,9 @@ def notebook(cells, accelerator):
 
 
 STAGES = '''
-# ---- pick ONE stage per run of this cell -------------------------------------------------
-STAGE = "benchmark"   # benchmark | features | lp | ft | lpft | ft_zs | seeds | wise | analysis
+# ---- stages run in order, stopping on the first failure (a single string also works) -----
+# valid: benchmark | features | lp | ft | lpft | ft_zs | seeds | wise | analysis
+STAGES = ["features", "lp", "benchmark"]
 BACKBONE = "dinov2_vitb14"          # dinov2_vitb14 | clip_vitb16
 TRAIN_SUBSET = 40000                # None = full train (76,863); BUDGET.md recommends 40000
 GRID_INDEX = [0, 1, 2]              # which lrs of the config grid to run (ft / lpft stages)
@@ -41,14 +42,27 @@ EXTRA = ""                          # extra finetune flags, e.g. "--grad_checkpo
 '''
 
 
-def stage_cell(gpus_flag):
+def stage_cell(gpus_flag, disk_dir):
     return '''
-import shlex, subprocess, sys
+import os, subprocess, sys, time
+VALID = ("benchmark", "features", "lp", "ft", "lpft", "ft_zs", "seeds", "wise", "analysis")
+stages = [STAGES] if isinstance(STAGES, str) else list(STAGES)
+if any(s not in VALID for s in stages):
+    raise SystemExit(f"unknown stage in {stages}; valid: {' | '.join(VALID)}")
+T_START = globals().get("T0") or time.time()   # MAX_HOURS budgets everything since T0 (setup cell)
+MIN_HOURS = 0.25                               # skip remaining stages when less than this is left
+DISK_DIR, DISK_WARN_GB = __DISK__, 17          # Kaggle saves at most 20 GB of /kaggle/working
 cfg = f"configs/{BACKBONE}.yaml"
 sub = f"--train_subset {TRAIN_SUBSET}" if TRAIN_SUBSET else ""
 tag = f"_n{TRAIN_SUBSET}" if TRAIN_SUBSET else ""
 common = f"--data_dir {DATA} --out_dir {OUT}"
-hours = f"--max_hours {MAX_HOURS}" if MAX_HOURS else ""
+
+def hours_left():
+    return MAX_HOURS - (time.time() - T_START) / 3600 if MAX_HOURS else None
+
+def hours():   # finetune stops cleanly (resumable) before an epoch that would overrun the budget
+    left = hours_left()
+    return f"--max_hours {left:.2f}" if left is not None else ""
 
 def sh(cmd):
     print("$", cmd, flush=True)
@@ -56,29 +70,81 @@ def sh(cmd):
     if r.returncode != 0:
         raise SystemExit(f"command failed with exit code {r.returncode}")
 
-if STAGE == "benchmark":   # exact T4 throughput + peak memory, AMP, +/- grad checkpointing
-    sh(f"python scripts/benchmark.py --train_batch 32 64 --out {OUT}")
-elif STAGE == "features":  # frozen features for all 5 splits (cached; reruns skip finished splits)
-    sh(f"python -m rft.features --backbone {BACKBONE} --data_dir {DATA} --out {FEAT}/{BACKBONE}")
-elif STAGE == "lp":        # CPU logistic regression on the cached features, C swept on id_val
-    sh(f"python -m rft.linear_probe --backbone {BACKBONE} --features_dir {FEAT}/{BACKBONE} {common} {sub}")
-elif STAGE in ("ft", "lpft", "ft_zs"):
-    idx = " ".join(map(str, GRID_INDEX))
-    sh(f"python -m rft.sweep {cfg} --method {STAGE} --index {idx} {sub} %s "
-       f"-- {common} --ckpt_dir {CKPT} {hours} {EXTRA}")
-elif STAGE == "seeds":     # extra seeds at each method's own selected lr
-    if not isinstance(BEST_LR, dict) or not BEST_LR or not set(BEST_LR) <= {"ft", "lpft", "ft_zs"}:
-        raise SystemExit('BEST_LR must be a per-method dict, e.g. {"ft": 3e-5, "lpft": 1e-5}, '
-                         'with each lr taken from analysis/selected.csv')
-    for method, lr in BEST_LR.items():
-        sh(f"python -m rft.sweep {cfg} --method {method} --lr {lr} --seeds {' '.join(map(str, SEEDS))} --all "
-           f"{sub} %s -- {common} --ckpt_dir {CKPT} {hours} {EXTRA}")
-elif STAGE == "wise":      # theta0 = pretrained + LP head, theta1 = the LP-FT run's best.pt
-    sh(f"python -m rft.wise --backbone {BACKBONE} --lp_head {OUT}/lp_{BACKBONE}{tag}/head.pt "
-       f"--ft_ckpt {CKPT}/{WISE_RUN}/best.pt --run wise_{WISE_RUN} {common}")
-elif STAGE == "analysis":
-    sh(f"python -m rft.analysis --outputs {OUT} --data_dir {DATA} --out {OUT}/../analysis")
-''' % (gpus_flag, gpus_flag)
+def disk(when):
+    if not DISK_DIR:
+        return
+    total = 0
+    for root, _, files in os.walk(DISK_DIR):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    gb = total / 1e9
+    print(f"[disk] {DISK_DIR}: {gb:.1f} GB {when}", flush=True)
+    if gb > DISK_WARN_GB:
+        bar = "!" * 88
+        print(f"{bar}\\n!!! WARNING: {DISK_DIR} holds {gb:.1f} GB, over {DISK_WARN_GB} GB. Kaggle saves at most "
+              f"20 GB of output;\\n!!! remove files you do not need before this commit ends.\\n{bar}", flush=True)
+
+def run_stage(STAGE):
+    if STAGE == "benchmark":   # exact T4 throughput + peak memory, AMP, +/- grad checkpointing
+        sh(f"python scripts/benchmark.py --train_batch 32 64 --out {OUT}")
+    elif STAGE == "features":  # frozen features for all 5 splits (cached; reruns skip finished splits)
+        sh(f"python -m rft.features --backbone {BACKBONE} --data_dir {DATA} --out {FEAT}/{BACKBONE}")
+    elif STAGE == "lp":        # CPU logistic regression on the cached features, C swept on id_val
+        sh(f"python -m rft.linear_probe --backbone {BACKBONE} --features_dir {FEAT}/{BACKBONE} {common} {sub}")
+    elif STAGE in ("ft", "lpft", "ft_zs"):
+        idx = " ".join(map(str, GRID_INDEX))
+        sh(f"python -m rft.sweep {cfg} --method {STAGE} --index {idx} {sub} __GPUS__ "
+           f"-- {common} --ckpt_dir {CKPT} {hours()} {EXTRA}")
+    elif STAGE == "seeds":     # extra seeds at each method's own selected lr
+        if not isinstance(BEST_LR, dict) or not BEST_LR or not set(BEST_LR) <= {"ft", "lpft", "ft_zs"}:
+            raise SystemExit('BEST_LR must be a per-method dict, e.g. {"ft": 3e-5, "lpft": 1e-5}, '
+                             'with each lr taken from analysis/selected.csv')
+        for method, lr in BEST_LR.items():
+            sh(f"python -m rft.sweep {cfg} --method {method} --lr {lr} --seeds {' '.join(map(str, SEEDS))} --all "
+               f"{sub} __GPUS__ -- {common} --ckpt_dir {CKPT} {hours()} {EXTRA}")
+    elif STAGE == "wise":      # theta0 = pretrained + LP head, theta1 = the LP-FT run's best.pt
+        sh(f"python -m rft.wise --backbone {BACKBONE} --lp_head {OUT}/lp_{BACKBONE}{tag}/head.pt "
+           f"--ft_ckpt {CKPT}/{WISE_RUN}/best.pt --run wise_{WISE_RUN} {common}")
+    elif STAGE == "analysis":
+        sh(f"python -m rft.analysis --outputs {OUT} --data_dir {DATA} --out {OUT}/../analysis")
+
+results, error = {}, None
+for i, stage in enumerate(stages):
+    left = hours_left()
+    if left is not None and left < MIN_HOURS:
+        print(f"!!! {left:.2f} h of MAX_HOURS={MAX_HOURS} left (< {MIN_HOURS} h): skipping {', '.join(stages[i:])}")
+        for s in stages[i:]:
+            results[s] = ("skipped (budget)", None)
+        break
+    print(f"\\n==== stage {stage}" + (f" ({left:.2f} h of budget left)" if left is not None else ""), flush=True)
+    disk(f"before {stage}")
+    t = time.time()
+    try:
+        run_stage(stage)
+        results[stage] = ("ok", time.time() - t)
+    except (SystemExit, Exception) as e:
+        error = e
+        results[stage] = (f"failed: {e}", time.time() - t)
+    disk(f"after {stage}")
+    if error:
+        break
+
+print("\\n==== summary " + "=" * 70)
+for s in stages:
+    status, secs = results.get(s, ("not run", None))
+    print(f"  {s:<10} {'-' if secs is None else f'{secs / 3600:6.2f} h'}   {status}")
+print(f"  total {(time.time() - T_START) / 3600:.2f} h since start" + (f" (MAX_HOURS={MAX_HOURS})" if MAX_HOURS else ""))
+runs_csv = os.path.join(os.path.dirname(os.path.normpath(OUT)), "analysis", "runs.csv")
+if os.path.exists(runs_csv):
+    import pandas as pd
+    print(f"\\n{runs_csv}:")
+    print(pd.read_csv(runs_csv).to_string(index=False))
+if error:
+    raise SystemExit(f"stopped after a failed stage: {error}")
+'''.replace("__GPUS__", gpus_flag).replace("__DISK__", disk_dir)
 
 
 # ------------------------------------------------------------------------------- Colab
@@ -86,7 +152,7 @@ colab = [
     md('''
 # CS670 robust fine-tuning on FMoW-WILDS (Colab)
 
-Runtime -> Change runtime type -> **T4 GPU**. Run the cells top to bottom; pick a stage in the stage cell.
+Runtime -> Change runtime type -> **T4 GPU**. Run the cells top to bottom; pick `STAGES` in the stage cell.
 
 **Code:** there is no GitHub remote. On the Mac run `git archive --format=zip -o code.zip HEAD` in the repo
 and upload `code.zip` to `MyDrive/cs670/code.zip` (or drag it into the Colab file pane at `/content/code.zip`).
@@ -166,10 +232,10 @@ print(pd.read_parquet(f"{DATA}/metadata.parquet").split.value_counts())
 ## Run a stage
 Order: `benchmark` (once) -> `features` -> `lp` (both cheap; can also run on the Mac) -> `ft` and `lpft`
 (seed 0 over the lr grid) -> `analysis` (pick lr on id_val) -> `seeds` -> `wise` (per LP-FT seed) -> `analysis`.
-One stage per execution of the cell below. A Colab T4 runs one job at a time.
+`STAGES` in the cell above run in order, stopping on the first failure. A Colab T4 runs one job at a time.
 '''),
     code(STAGES),
-    code(stage_cell("")),
+    code(stage_cell("", "None")),
 ]
 
 # ------------------------------------------------------------------------------- Kaggle
@@ -188,24 +254,36 @@ Settings: Accelerator **GPU T4 x2**, Internet **on** (for the pretrained weights
    next time).
 3. optional: a previous version of this notebook's output, to resume unfinished runs (set `RESUME_FROM`).
 
-**Persistence:** everything under `/kaggle/working` (outputs, checkpoints, features) is kept when you
-**Save Version**. Kaggle sessions stop at 12 h; `MAX_HOURS = 11` stops cleanly before that and the
-rerun resumes from `last.pt`. T4 x2 = two jobs in parallel (`--gpus 0,1`).
+**Persistence:** Kaggle keeps `/kaggle/working` (outputs, checkpoints, features, up to 20 GB) only from
+**Save Version -> Save & Run All (Commit)**, which runs headless for up to 12 h. So each commit runs a list
+of `STAGES` in order, stopping on the first failure. `MAX_HOURS = 11` is the budget for the whole commit:
+finetune stages get the hours left as `--max_hours` (they stop cleanly; the next version resumes from
+`last.pt`), and stages are skipped when under 0.25 h is left. Each stage prints disk use of
+`/kaggle/working` before and after; the commit ends with a summary. T4 x2 = two jobs in parallel (`--gpus 0,1`).
+
+**Version chain:** v1 builds the data and runs `features`, `lp`, `benchmark` (the default `STAGES`).
+Every later version attaches the previous version's output as an input, sets `RESUME_FROM` to it, and
+sets `STAGES` to the next stages.
 '''),
     code('''
+import time
+T0 = time.time()     # MAX_HOURS counts from here: data build + all stages of this commit
 !nvidia-smi --query-gpu=name,memory.total --format=csv
 import os, glob, shutil, subprocess
 WORK = "/kaggle/working"
 OUT, CKPT, FEAT = f"{WORK}/outputs", f"{WORK}/checkpoints", f"{WORK}/features"
-MAX_HOURS = 11
+MAX_HOURS = 11       # budget for the whole commit (Kaggle stops at 12 h)
 RESUME_FROM = None   # e.g. "/kaggle/input/<this-notebook-output>" to continue unfinished runs
 
-inner = sorted(glob.glob("/kaggle/input/**/rft/__init__.py", recursive=True))
+# the code dataset, never a previous version's output copy of it (marked .notebook_copy)
+inner = sorted(p for p in glob.glob("/kaggle/input/**/rft/__init__.py", recursive=True)
+               if not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(p)), ".notebook_copy")))
 assert inner, "attach the code dataset (code.zip from git archive)"
 src = os.path.dirname(os.path.dirname(inner[0]))
 CODE = f"{WORK}/code"
 shutil.rmtree(CODE, ignore_errors=True)
 shutil.copytree(src, CODE)
+open(f"{CODE}/.notebook_copy", "w").close()
 %cd {CODE}
 !pip -q install -r requirements-cloud.txt
 !python -c "import torch, timm; print('torch', torch.__version__, 'timm', timm.__version__, 'gpus', torch.cuda.device_count())"
@@ -241,7 +319,7 @@ import pandas as pd
 print(pd.read_parquet(f"{DATA}/metadata.parquet").split.value_counts())
 '''),
     code(STAGES),
-    code(stage_cell("--gpus 0,1")),
+    code(stage_cell("--gpus 0,1", "WORK")),
 ]
 
 
