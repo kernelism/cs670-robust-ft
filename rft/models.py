@@ -101,6 +101,17 @@ def save_head(path, weight, bias, backbone: str, feat_norm: bool = False, extra:
     return path
 
 
+def head_hash(path) -> str:
+    """Content hash of a head file (weight, bias, feat_norm), independent of its path."""
+    import hashlib
+    obj = torch.load(path, map_location="cpu", weights_only=False)
+    h = hashlib.sha256()
+    for t in (obj["weight"], obj["bias"]):
+        h.update(t.detach().to(torch.float32).contiguous().numpy().tobytes())
+    h.update(str(bool(obj.get("feat_norm", False))).encode())
+    return h.hexdigest()[:16]
+
+
 def load_head(model: Classifier, path) -> dict:
     obj = torch.load(path, map_location="cpu", weights_only=False)
     if obj["backbone"] != model.backbone_name:

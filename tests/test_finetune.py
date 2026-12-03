@@ -100,3 +100,61 @@ def test_lr_schedule_warms_up_then_cosine_decays():
 def test_keep_last_keeps_the_resume_state(contract, tmp_path):
     finetune_main(_args(contract, tmp_path, "kl", "--epochs", "1", "--keep_last"))
     assert (tmp_path / "ckpt" / "kl" / "last.pt").exists()
+
+
+def _lp_head(tmp_path, feat_norm=False):
+    torch.manual_seed(0)
+    return save_head(tmp_path / "lp" / "head.pt", torch.randn(4, 64) * 0.1, torch.zeros(4), backbone="test_vit",
+                     feat_norm=feat_norm)
+
+
+def test_init_head_without_explicit_method_is_an_error(contract, tmp_path):
+    with pytest.raises(SystemExit, match="--method"):
+        finetune_main([a for a in _args(contract, tmp_path, "x") if True] + ["--init_head", str(_lp_head(tmp_path))])
+
+
+def test_ft_with_init_head_is_an_error(contract, tmp_path):
+    with pytest.raises(SystemExit, match="random head"):
+        finetune_main(_args(contract, tmp_path, "x", "--method", "ft", "--init_head", str(_lp_head(tmp_path))))
+
+
+def test_lpft_without_init_head_is_an_error(contract, tmp_path):
+    with pytest.raises(SystemExit, match="--init_head"):
+        finetune_main(_args(contract, tmp_path, "x", "--method", "lpft"))
+
+
+def test_init_head_path_and_hash_are_recorded(contract, tmp_path):
+    from rft.models import head_hash
+
+    head = _lp_head(tmp_path)
+    finetune_main(_args(contract, tmp_path, "lpft", "--epochs", "1", "--method", "lpft", "--init_head", str(head)))
+    meta = json.loads((tmp_path / "outputs" / "lpft" / "run.json").read_text())
+    best = torch.load(tmp_path / "ckpt" / "lpft" / "best.pt", weights_only=False)
+    assert meta["init_head"] == str(head) and meta["init_head_hash"] == head_hash(head)
+    assert best["init_head"] == str(head) and best["init_head_hash"] == head_hash(head)
+
+
+def test_zero_shot_start_is_its_own_method(contract, tmp_path):
+    head = _lp_head(tmp_path, feat_norm=True)
+    finetune_main(_args(contract, tmp_path, "zs", "--epochs", "1", "--method", "ft_zs", "--init_head", str(head)))
+    meta = json.loads((tmp_path / "outputs" / "zs" / "run.json").read_text())
+    assert meta["method"] == "ft_zs"
+    assert torch.load(tmp_path / "ckpt" / "zs" / "best.pt", weights_only=False)["feat_norm"] is True
+
+
+def test_done_run_with_a_different_config_is_refused(contract, tmp_path):
+    finetune_main(_args(contract, tmp_path, "r", "--epochs", "1"))
+    with pytest.raises(SystemExit, match="lr"):
+        finetune_main(_args(contract, tmp_path, "r", "--epochs", "1", "--lr", "5e-4"))
+
+
+def test_resume_with_a_different_config_is_refused(contract, tmp_path):
+    finetune_main(_args(contract, tmp_path, "r", "--stop_after_epochs", "1"))
+    with pytest.raises(SystemExit, match="weight_decay"):
+        finetune_main(_args(contract, tmp_path, "r", "--weight_decay", "0.5"))
+
+
+def test_resume_may_change_the_micro_batch(contract, tmp_path):
+    finetune_main(_args(contract, tmp_path, "r", "--stop_after_epochs", "1"))
+    out = finetune_main(_args(contract, tmp_path, "r", "--batch_size", "4"))
+    assert out["status"] == "done"

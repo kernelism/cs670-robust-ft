@@ -18,7 +18,7 @@ import torch
 from tqdm import tqdm
 
 from .data import EVAL_SPLITS, FMoWDataset, build_transform, load_metadata, make_loader
-from .models import build_classifier, load_head, model_norm_stats
+from .models import build_classifier, head_hash, load_head, model_norm_stats
 from .utils import autocast, default_num_workers, get_device, resolve_data_dir, write_json
 
 
@@ -107,6 +107,7 @@ def main(argv=None):
     ap.add_argument("--num_workers", type=int)
     ap.add_argument("--num_classes", type=int, default=62)
     ap.add_argument("--device")
+    ap.add_argument("--method", help="label for analysis; default zeroshot for --head alone, else eval")
     a = ap.parse_args(argv)
     device = get_device(a.device)
     data_dir = resolve_data_dir(a.data_dir)
@@ -117,7 +118,9 @@ def main(argv=None):
         load_head(model, a.head)
     run_dir = Path(a.out_dir) / a.run
     predict(model, data_dir, run_dir, a.splits, eval_transform(a.backbone), device, a.batch_size, a.num_workers)
-    write_json(dict(method="eval", backbone=a.backbone, ckpt=a.ckpt, head=a.head), run_dir / "run.json")
+    method = a.method or ("zeroshot" if a.head and not a.ckpt else "eval")
+    write_json(dict(method=method, backbone=a.backbone, ckpt=a.ckpt, head=a.head,
+                    head_hash=head_hash(a.head) if a.head else None, seed=0), run_dir / "run.json")
 
 
 if __name__ == "__main__":

@@ -102,3 +102,14 @@ def test_test_vit_pretrained_init_is_fixed_regardless_of_global_seed():
     torch.manual_seed(2)
     b = build_classifier("test_vit", num_classes=4)
     assert torch.equal(a.backbone.patch_embed.proj.weight, b.backbone.patch_embed.proj.weight)
+
+
+def test_head_hash_depends_on_content_not_path(tmp_path):
+    from rft.models import head_hash
+
+    w, b = torch.randn(4, 64), torch.randn(4)
+    p1 = save_head(tmp_path / "a.pt", w, b, backbone="test_vit")
+    p2 = save_head(tmp_path / "sub" / "b.pt", w, b, backbone="test_vit")
+    p3 = save_head(tmp_path / "c.pt", w + 1, b, backbone="test_vit")
+    assert head_hash(p1) == head_hash(p2) != head_hash(p3)
+    assert len(head_hash(p1)) == 16

@@ -48,3 +48,16 @@ def test_lp_head_template_uses_the_out_dir_passed_through_to_finetune(tmp_path, 
     jobs = main([str(_cfg(tmp_path)), "--method", "lpft", "--list", "--", "--out_dir", "/drive/outputs"])
     a = jobs[0]["argv"]
     assert a[a.index("--init_head") + 1] == "/drive/outputs/lp_test_vit/head.pt"
+
+
+def test_ft_zs_jobs_start_from_the_zero_shot_head(tmp_path):
+    import yaml as _y
+
+    p = tmp_path / "z.yaml"
+    p.write_text(_y.safe_dump(dict(backbone="clip_vitb16", zs_head="{out_dir}/zeroshot_clip_vitb16/head.pt",
+                                   grids=dict(ft_zs=dict(lr=[1e-5, 3e-5])))))
+    jobs = expand(p, "ft_zs", seeds=[0])
+    a = jobs[0]["argv"]
+    assert a[a.index("--method") + 1] == "ft_zs"
+    assert a[a.index("--init_head") + 1] == "outputs/zeroshot_clip_vitb16/head.pt"
+    assert jobs[0]["run"].startswith("ft_zs_")

@@ -34,8 +34,10 @@ def expand(config_path, method, seeds=(0,), lrs=None, train_subset=None, out_dir
                     "--seed", str(seed), "--run", run]
             if train_subset:
                 argv += ["--train_subset", str(train_subset)]
-            if method == "lpft":
-                tmpl = cfg.get("lp_head", "{out_dir}/lp_{backbone}{subset_tag}/head.pt")
+            if method in ("lpft", "ft_zs"):
+                key, default = (("lp_head", "{out_dir}/lp_{backbone}{subset_tag}/head.pt") if method == "lpft"
+                                else ("zs_head", "{out_dir}/zeroshot_{backbone}/head.pt"))
+                tmpl = cfg.get(key, default)
                 argv += ["--init_head", tmpl.format(out_dir=out_dir, backbone=cfg["backbone"], subset_tag=subset_tag)]
             jobs.append(dict(run=run, argv=argv))
     return jobs
@@ -49,7 +51,7 @@ def main(argv=None):
         argv, extra = argv[:i], argv[i + 1:]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config")
-    ap.add_argument("--method", required=True, choices=["ft", "lpft"])
+    ap.add_argument("--method", required=True, choices=["ft", "lpft", "ft_zs"])
     ap.add_argument("--seeds", type=int, nargs="+", default=[0])
     ap.add_argument("--lr", type=float, nargs="+", help="restrict the grid (e.g. the selected lr for extra seeds)")
     ap.add_argument("--train_subset", type=int)

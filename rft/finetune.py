@@ -13,8 +13,8 @@ After training, best.pt is evaluated on --eval_splits -> outputs/<run>/preds_<sp
 from __future__ import annotations
 
 import argparse
+import json
 import math
-import sys
 import time
 from pathlib import Path
 
@@ -24,12 +24,12 @@ import torch.nn.functional as F
 
 from .data import EVAL_SPLITS, FMoWDataset, build_transform, load_metadata, make_loader, stratified_subset
 from .evaluate import predict, predict_logits
-from .models import apply_lora, build_classifier, load_head, merged_state_dict, model_norm_stats
+from .models import apply_lora, build_classifier, head_hash, load_head, merged_state_dict, model_norm_stats
 from .utils import (amp_dtype, atomic_torch_save, autocast, default_num_workers, get_device, load_yaml,
                     resolve_data_dir, seed_everything, write_json)
 
 DEFAULTS = dict(
-    method="ft",            # ft | lpft (lpft requires init_head)
+    method="ft",            # ft (random head) | lpft (LP head) | ft_zs (zero-shot head); see resolve_cfg
     lr=3e-5,                # WiSE-FT App. D.2 default for CLIP ViT-B/16 end-to-end FT
     weight_decay=0.1,       # WiSE-FT App. D.2
     epochs=10,              # WiSE-FT App. D.2 (budget may force fewer; see BUDGET.md)
@@ -96,7 +96,29 @@ def default_run_name(cfg):
 def _weights_obj(model, cfg, epoch, extra=None):
     return dict(model=merged_state_dict(model), backbone=cfg["backbone"], num_classes=cfg["num_classes"],
                 feat_norm=model.feat_norm, epoch=epoch, method=cfg["method"], lr=cfg["lr"], seed=cfg["seed"],
-                train_subset=cfg.get("train_subset"), lora_rank=cfg.get("lora_rank"), **(extra or {}))
+                train_subset=cfg.get("train_subset"), lora_rank=cfg.get("lora_rank"),
+                init_head=cfg.get("init_head"), init_head_hash=cfg.get("init_head_hash"), **(extra or {}))
+
+
+# Keys that define a run. A rerun under the same run name must match them (operational keys such as
+# batch_size, grad_checkpointing, num_workers, paths and max_hours may change between sessions).
+IDENTITY_KEYS = ("backbone", "method", "lr", "weight_decay", "epochs", "effective_batch", "warmup_steps",
+                 "grad_clip", "seed", "train_subset", "subset_seed", "init_head_hash", "lora_rank", "lora_alpha",
+                 "num_classes")
+
+
+def config_mismatch(saved: dict, requested: dict) -> list[str]:
+    def norm(v):
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+    return [k for k in IDENTITY_KEYS if norm(saved.get(k)) != norm(requested.get(k))]
+
+
+def _refuse_if_stale(saved: dict, cfg: dict, what: str, where: Path):
+    diff = config_mismatch(saved, cfg)
+    if diff:
+        detail = ", ".join(f"{k}: saved={saved.get(k)!r} requested={cfg.get(k)!r}" for k in diff)
+        raise SystemExit(f"refusing to {what}: {where} was made with a different config ({detail}). "
+                         f"Use another --run name or delete it.")
 
 
 def train(cfg: dict) -> dict:
@@ -105,13 +127,13 @@ def train(cfg: dict) -> dict:
     run = cfg.get("run") or default_run_name(cfg)
     run_dir, ck_dir = Path(cfg["out_dir"]) / run, Path(cfg["ckpt_dir"]) / run
     ck_dir.mkdir(parents=True, exist_ok=True)
-    if cfg["method"] == "lpft" and not cfg.get("init_head"):
-        raise SystemExit("--method lpft needs --init_head <LP head.pt>")
     if cfg["effective_batch"] % cfg["batch_size"] != 0:
         raise SystemExit(f"effective_batch {cfg['effective_batch']} must be a multiple of batch_size {cfg['batch_size']}")
     accum = cfg["effective_batch"] // cfg["batch_size"]
 
     if (ck_dir / "final.pt").exists() and all((run_dir / f"preds_{s}.parquet").exists() for s in cfg["eval_splits"]):
+        saved = json.loads((run_dir / "run.json").read_text()) if (run_dir / "run.json").exists() else {}
+        _refuse_if_stale(saved, cfg, "treat this run as done", run_dir / "run.json")
         print(f"[{run}] already done; skipping (delete {ck_dir} to retrain)")
         return dict(status="done", run=run)
 
@@ -139,6 +161,7 @@ def train(cfg: dict) -> dict:
     state = dict(epoch=0, step=0, best_acc=-1.0, best_epoch=None, history=[])
     if (ck_dir / "last.pt").exists():
         ck = torch.load(ck_dir / "last.pt", map_location="cpu", weights_only=False)
+        _refuse_if_stale(ck.get("cfg", {}), cfg, "resume", ck_dir / "last.pt")
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         sched.load_state_dict(ck["scheduler"])
@@ -236,7 +259,8 @@ def build_parser():
     ap.add_argument("--config", help="YAML with defaults (CLI flags override)")
     ap.add_argument("--backbone")
     ap.add_argument("--run")
-    ap.add_argument("--method", choices=["ft", "lpft"])
+    ap.add_argument("--method", choices=["ft", "lpft", "ft_zs"],
+                    help="ft: random head; lpft: --init_head is an LP head; ft_zs: --init_head is a zero-shot head")
     ap.add_argument("--init_head")
     ap.add_argument("--lr", type=float)
     ap.add_argument("--weight_decay", type=float)
@@ -276,10 +300,16 @@ def resolve_cfg(argv=None) -> dict:
     cfg.update({k: v for k, v in vars(a).items() if v is not None and k != "config"})
     if not cfg.get("backbone"):
         raise SystemExit("--backbone (or config backbone:) is required")
-    if cfg.get("init_head") and cfg["method"] == "ft" and "--method" not in (argv or sys.argv):
-        cfg["method"] = "lpft"
+    method_given = a.method is not None or "method" in y
+    if cfg.get("init_head") and not method_given:
+        raise SystemExit("--init_head needs an explicit --method (lpft for an LP head, ft_zs for a zero-shot head)")
+    if cfg["method"] == "ft" and cfg.get("init_head"):
+        raise SystemExit("--method ft trains a random head; use --method lpft or ft_zs with --init_head")
+    if cfg["method"] in ("lpft", "ft_zs") and not cfg.get("init_head"):
+        raise SystemExit(f"--method {cfg['method']} needs --init_head <head.pt>")
     for k in ("lr", "weight_decay"):
         cfg[k] = float(cfg[k])
+    cfg["init_head_hash"] = head_hash(cfg["init_head"]) if cfg.get("init_head") else None
     return cfg
 
 

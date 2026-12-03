@@ -80,3 +80,13 @@ def test_features_cli_subset_limits_each_split(contract, tmp_path):
     for s in ["train", "test"]:
         X, idx, y = load_features(tmp_path / "f", s)
         assert len(idx) == 8 and len(set(y)) == 4  # stratified
+
+
+def test_features_subset_defaults_to_its_own_directory(contract, tmp_path, monkeypatch):
+    from rft.features import main as features_main
+
+    monkeypatch.chdir(tmp_path)
+    features_main(["--backbone", "test_vit", "--data_dir", str(contract), "--num_classes", "4", "--device", "cpu",
+                   "--num_workers", "0", "--subset", "8", "--splits", "id_val"])
+    assert (tmp_path / "features" / "test_vit_sub8" / "id_val.npy").exists()
+    assert not (tmp_path / "features" / "test_vit").exists()  # the full-data cache path is never touched

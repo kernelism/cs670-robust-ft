@@ -37,3 +37,17 @@ def test_predict_writes_every_eval_split(contract, tmp_path):
         df = pd.read_parquet(tmp_path / "r" / f"preds_{s}.parquet")
         assert len(df) == 16 or (s == "test" and len(df) == 24)
     assert set(out) == set(EVAL_SPLITS)
+
+
+def test_head_only_eval_is_labelled_zeroshot_with_head_hash(contract, tmp_path):
+    import json
+
+    from rft.evaluate import main as eval_main
+    from rft.models import head_hash, save_head
+
+    head = save_head(tmp_path / "zs.pt", torch.randn(4, 64), torch.zeros(4), backbone="test_vit", feat_norm=True)
+    eval_main(["--backbone", "test_vit", "--head", str(head), "--run", "zs", "--out_dir", str(tmp_path / "o"),
+               "--data_dir", str(contract), "--num_classes", "4", "--device", "cpu", "--num_workers", "0",
+               "--splits", "test"])
+    meta = json.loads((tmp_path / "o" / "zs" / "run.json").read_text())
+    assert meta["method"] == "zeroshot" and meta["head_hash"] == head_hash(head)
