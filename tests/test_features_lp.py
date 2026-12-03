@@ -69,3 +69,14 @@ def test_class_missing_from_train_gets_a_never_predicted_row():
     W, b = res["weight"], res["bias"]
     assert W.shape == (4, X.shape[1])
     assert (head_logits(X, W, b).argmax(1) != 2).all()
+
+
+def test_features_cli_subset_limits_each_split(contract, tmp_path):
+    from rft.features import main as features_main
+
+    features_main(["--backbone", "test_vit", "--data_dir", str(contract), "--out", str(tmp_path / "f"),
+                   "--num_classes", "4", "--device", "cpu", "--num_workers", "0", "--subset", "8",
+                   "--splits", "train", "test"])
+    for s in ["train", "test"]:
+        X, idx, y = load_features(tmp_path / "f", s)
+        assert len(idx) == 8 and len(set(y)) == 4  # stratified

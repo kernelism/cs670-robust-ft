@@ -12,7 +12,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
-from .data import SPLITS, FMoWDataset, load_metadata, make_loader
+from .data import SPLITS, FMoWDataset, load_metadata, make_loader, stratified_subset
 from .evaluate import eval_transform
 from .models import build_classifier
 from .utils import autocast, default_num_workers, get_device, resolve_data_dir
@@ -25,14 +25,14 @@ def _paths(out_dir, split):
 
 @torch.no_grad()
 def extract_split_features(model, data_dir, split, out_dir, device, batch_size=128, num_workers=None,
-                           transform=None, meta=None, overwrite=False):
+                           transform=None, meta=None, overwrite=False, indices=None):
     fx, fi, fy = _paths(out_dir, split)
     if fx.exists() and fi.exists() and fy.exists() and not overwrite:
         print(f"  {split}: cached at {fx}")
         return fx
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     transform = transform or eval_transform(model.backbone_name)
-    ds = FMoWDataset(data_dir, split, transform, meta=meta)
+    ds = FMoWDataset(data_dir, split, transform, meta=meta, indices=indices)
     nw = default_num_workers(device) if num_workers is None else num_workers
     loader = make_loader(ds, batch_size, shuffle=False, num_workers=nw, device=device)
     model.eval().to(device)
@@ -71,6 +71,7 @@ def main(argv=None):
     ap.add_argument("--num_classes", type=int, default=62)
     ap.add_argument("--device")
     ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--subset", type=int, help="smoke tests: stratified N images per split (seed 0)")
     a = ap.parse_args(argv)
     device = get_device(a.device)
     data_dir = resolve_data_dir(a.data_dir)
@@ -79,8 +80,9 @@ def main(argv=None):
     meta = load_metadata(data_dir)
     print(f"device={device} backbone={a.backbone} feat_dim={model.feat_dim} -> {out}")
     for split in a.splits:
+        keep = stratified_subset(meta[meta.split == split], a.subset, 0) if a.subset else None
         extract_split_features(model, data_dir, split, out, device, a.batch_size, a.num_workers,
-                               meta=meta, overwrite=a.overwrite)
+                               meta=meta, overwrite=a.overwrite, indices=keep)
 
 
 if __name__ == "__main__":
