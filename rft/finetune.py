@@ -95,7 +95,7 @@ def default_run_name(cfg):
 def _weights_obj(model, cfg, epoch, extra=None):
     return dict(model=merged_state_dict(model), backbone=cfg["backbone"], num_classes=cfg["num_classes"],
                 feat_norm=model.feat_norm, epoch=epoch, method=cfg["method"], lr=cfg["lr"], seed=cfg["seed"],
-                **(extra or {}))
+                train_subset=cfg.get("train_subset"), lora_rank=cfg.get("lora_rank"), **(extra or {}))
 
 
 def train(cfg: dict) -> dict:
