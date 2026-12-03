@@ -1,0 +1,88 @@
+"""Extract frozen pooled features (the same tensor the classifier head sees) for every split.
+
+  python -m rft.features --backbone dinov2_vitb14            # -> features/dinov2_vitb14/<split>.npy
+Files per split: <split>.npy (float32 N x D), <split>_idx.npy, <split>_y.npy. Existing splits are skipped.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import torch
+from tqdm import tqdm
+
+from .data import SPLITS, FMoWDataset, load_metadata, make_loader
+from .evaluate import eval_transform
+from .models import build_classifier
+from .utils import autocast, default_num_workers, get_device, resolve_data_dir
+
+
+def _paths(out_dir, split):
+    out_dir = Path(out_dir)
+    return out_dir / f"{split}.npy", out_dir / f"{split}_idx.npy", out_dir / f"{split}_y.npy"
+
+
+@torch.no_grad()
+def extract_split_features(model, data_dir, split, out_dir, device, batch_size=128, num_workers=None,
+                           transform=None, meta=None, overwrite=False):
+    fx, fi, fy = _paths(out_dir, split)
+    if fx.exists() and fi.exists() and fy.exists() and not overwrite:
+        print(f"  {split}: cached at {fx}")
+        return fx
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    transform = transform or eval_transform(model.backbone_name)
+    ds = FMoWDataset(data_dir, split, transform, meta=meta)
+    nw = default_num_workers(device) if num_workers is None else num_workers
+    loader = make_loader(ds, batch_size, shuffle=False, num_workers=nw, device=device)
+    model.eval().to(device)
+    feats, ys, idxs = [], [], []
+    for x, y, idx in tqdm(loader, desc=f"features {split}", mininterval=10):
+        with autocast(device):
+            f = model.backbone(x.to(device, non_blocking=True))
+        feats.append(f.float().cpu())
+        ys.append(y)
+        idxs.append(idx)
+    X = torch.cat(feats).numpy().astype(np.float32)
+    # write idx/y first and the feature matrix last, so a crash never leaves a "cached" split
+    np.save(fi, torch.cat(idxs).numpy().astype(np.int64))
+    np.save(fy, torch.cat(ys).numpy().astype(np.int64))
+    tmp = fx.with_name(fx.stem + ".tmp.npy")
+    np.save(tmp, X)
+    tmp.replace(fx)
+    print(f"  {split}: {X.shape} -> {fx}")
+    return fx
+
+
+def load_features(feat_dir, split, mmap: bool = False):
+    fx, fi, fy = _paths(feat_dir, split)
+    X = np.load(fx, mmap_mode="r" if mmap else None)
+    return X, np.load(fi), np.load(fy)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--backbone", required=True)
+    ap.add_argument("--data_dir")
+    ap.add_argument("--out", help="default features/<backbone>")
+    ap.add_argument("--splits", nargs="+", default=list(SPLITS))
+    ap.add_argument("--batch_size", type=int, default=128)
+    ap.add_argument("--num_workers", type=int)
+    ap.add_argument("--num_classes", type=int, default=62)
+    ap.add_argument("--device")
+    ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--no_pretrained", action="store_true", help="tests only")
+    a = ap.parse_args(argv)
+    device = get_device(a.device)
+    data_dir = resolve_data_dir(a.data_dir)
+    out = Path(a.out or f"features/{a.backbone}")
+    model = build_classifier(a.backbone, a.num_classes, pretrained=not a.no_pretrained)
+    meta = load_metadata(data_dir)
+    print(f"device={device} backbone={a.backbone} feat_dim={model.feat_dim} -> {out}")
+    for split in a.splits:
+        extract_split_features(model, data_dir, split, out, device, a.batch_size, a.num_workers,
+                               meta=meta, overwrite=a.overwrite)
+
+
+if __name__ == "__main__":
+    main()
