@@ -34,6 +34,8 @@ def test_full_pipeline_end_to_end(contract, tmp_path):
     lp = pd.read_parquet(out / "lp" / "preds_test.parquet").sort_values("idx")
     assert (a0.pred.to_numpy() == lp.pred.to_numpy()).all()
     assert np.allclose(np.stack(a0.logits), np.stack(lp.logits), atol=1e-3)
+    a0_meta = json.loads((out / "wise_lpft" / "a0.0" / "run.json").read_text())
+    assert a0_meta["lp_agreement_id_val"] >= 0.99
     # alpha=1 == the LP-FT model's own preds
     a1 = pd.read_parquet(out / "wise_lpft" / "a1.0" / "preds_test.parquet").sort_values("idx")
     lpft = pd.read_parquet(out / "lpft" / "preds_test.parquet").sort_values("idx")

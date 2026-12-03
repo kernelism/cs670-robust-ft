@@ -15,8 +15,8 @@ from pathlib import Path
 import torch
 
 from .data import EVAL_SPLITS, load_metadata
-from .evaluate import eval_transform, predict
-from .models import build_classifier, load_head, merged_state_dict
+from .evaluate import eval_transform, predict, read_preds
+from .models import build_classifier, head_hash, load_head, merged_state_dict
 from .utils import get_device, resolve_data_dir, write_json
 
 ALPHAS = [round(i / 10, 1) for i in range(11)]
@@ -48,6 +48,25 @@ def theta0_state(backbone: str, num_classes: int, head_path):
     return merged_state_dict(m), m.feat_norm
 
 
+def lp_agreement(wise_dir: Path, lp_dir: Path):
+    """alpha=0 is pretrained backbone + LP head run on images; it must reproduce the LP run's preds
+    (computed from cached features). Returns the id_val agreement, or None without an LP run."""
+    lp_p, w_p = lp_dir / "preds_id_val.parquet", wise_dir / "preds_id_val.parquet"
+    if not (lp_p.exists() and w_p.exists()):
+        print(f"alpha=0 check: no {lp_p} to compare with; skipped")
+        return None
+    m = read_preds(w_p).merge(read_preds(lp_p), on="idx", suffixes=("_w", "_lp"))
+    agree = float((m.pred_w == m.pred_lp).mean()) if len(m) else float("nan")
+    if not agree >= 0.99:
+        bar = "!" * 78
+        print(f"{bar}\nWARNING: alpha=0 (pretrained + LP head) agrees with the LP run's id_val preds on only "
+              f"{agree:.2%} of {len(m)} images.\nThe image path and the feature path differ (preprocessing, "
+              f"weights or head). Do not trust this sweep until this is explained.\n{bar}", flush=True)
+    else:
+        print(f"alpha=0 check: {agree:.2%} id_val agreement with {lp_dir.name} ({len(m)} images)")
+    return agree
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backbone", required=True)
@@ -62,14 +81,27 @@ def main(argv=None):
     ap.add_argument("--num_workers", type=int)
     ap.add_argument("--num_classes", type=int, default=62)
     ap.add_argument("--device")
+    ap.add_argument("--allow_head_mismatch", action="store_true",
+                    help="allow a theta1 that was not initialised from --lp_head (e.g. WiSE on plain FT)")
     a = ap.parse_args(argv)
     device = get_device(a.device)
     data_dir = resolve_data_dir(a.data_dir)
     meta = load_metadata(data_dir)
 
-    theta0, fn0 = theta0_state(a.backbone, a.num_classes, a.lp_head)
+    h0 = head_hash(a.lp_head)
     ck = torch.load(a.ft_ckpt, map_location="cpu", weights_only=False)
+    h1 = ck.get("init_head_hash")
+    if h1 != h0 and not a.allow_head_mismatch:
+        raise SystemExit(f"theta1 ({a.ft_ckpt}) was initialised from init_head hash {h1!r} "
+                         f"({ck.get('init_head')}), but --lp_head has hash {h0!r}. theta0 and theta1 must share "
+                         f"the head; pass --allow_head_mismatch to interpolate anyway.")
+    theta0, fn0 = theta0_state(a.backbone, a.num_classes, a.lp_head)
+    bias = torch.load(a.lp_head, map_location="cpu", weights_only=False)["bias"]
+    max_bias = float(bias.abs().max())
+    print(f"theta0 head {a.lp_head} (hash {h0}): max |bias| = {max_bias:.4g}")
     theta1 = ck["model"]
+    ft_method = ck.get("method")
+    label = "wise_zs" if ft_method == "ft_zs" else "wise"
     fn1 = bool(ck.get("feat_norm", False))
     if fn0 != fn1:
         raise SystemExit(f"feat_norm differs between theta0 ({fn0}) and theta1 ({fn1})")
@@ -84,10 +116,14 @@ def main(argv=None):
         print(f"alpha={alpha}", flush=True)
         model.load_state_dict(interpolate(theta0, theta1, alpha))
         predict(model, data_dir, run_dir, a.eval_splits, tf, device, a.batch_size, a.num_workers, meta=meta)
-        write_json(dict(method="wise", backbone=a.backbone, alpha=alpha, lp_head=a.lp_head, ft_ckpt=a.ft_ckpt,
-                        ft_method=ck.get("method"), lr=ck.get("lr"), seed=ck.get("seed"),
-                        train_subset=ck.get("train_subset"), lora_rank=ck.get("lora_rank"),
-                        wise_group=a.run), run_dir / "run.json")
+        info = dict(method=label, backbone=a.backbone, alpha=alpha, lp_head=a.lp_head, ft_ckpt=a.ft_ckpt,
+                    theta0_head_hash=h0, theta1_init_head_hash=h1, head_mismatch_allowed=h1 != h0,
+                    ft_method=ft_method, lr=ck.get("lr"), seed=ck.get("seed"),
+                    train_subset=ck.get("train_subset"), lora_rank=ck.get("lora_rank"),
+                    wise_group=a.run, head_max_abs_bias=max_bias)
+        if alpha == 0.0:
+            info["lp_agreement_id_val"] = lp_agreement(run_dir, Path(a.lp_head).parent)
+        write_json(info, run_dir / "run.json")
 
 
 if __name__ == "__main__":
