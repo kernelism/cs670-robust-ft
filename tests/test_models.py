@@ -1,0 +1,96 @@
+import pytest
+import timm
+import torch
+
+from rft.models import (
+    BACKBONES,
+    build_classifier,
+    load_head,
+    model_norm_stats,
+    save_head,
+)
+
+
+def test_registry_names_the_two_project_backbones():
+    assert BACKBONES["dinov2_vitb14"]["timm_name"] == "vit_base_patch14_dinov2.lvd142m"
+    assert BACKBONES["clip_vitb16"]["timm_name"] == "vit_base_patch16_clip_224.openai"
+
+
+def test_classifier_is_backbone_plus_linear_head_on_pooled_feature():
+    torch.manual_seed(0)
+    m = build_classifier("test_vit", num_classes=4, pretrained=False).eval()
+    x = torch.randn(2, 3, 224, 224)
+    f = m.features(x)
+    assert f.shape == (2, m.feat_dim)
+    assert torch.allclose(m(x), m.head(f), atol=1e-6)
+    assert m(x).shape == (2, 4)
+
+
+def test_dinov2_at_224_uses_a_16x16_patch14_grid():
+    m = build_classifier("dinov2_vitb14", num_classes=62, pretrained=False)
+    pe = m.backbone.patch_embed
+    assert pe.patch_size == (14, 14)
+    assert pe.grid_size == (16, 16)
+    assert m.backbone.pos_embed.shape[1] == 16 * 16 + 1
+    assert m.feat_dim == 768
+    with torch.no_grad():
+        assert m.eval()(torch.randn(1, 3, 224, 224)).shape == (1, 62)
+
+
+def test_dinov2_518_pos_embed_resamples_into_the_224_model():
+    from timm.models.vision_transformer import checkpoint_filter_fn
+
+    src = timm.create_model("vit_base_patch14_dinov2", pretrained=False, num_classes=0)  # native 518
+    assert src.pos_embed.shape[1] == 37 * 37 + 1
+    m = build_classifier("dinov2_vitb14", num_classes=62, pretrained=False)
+    sd = checkpoint_filter_fn(src.state_dict(), m.backbone)
+    m.backbone.load_state_dict(sd, strict=True)
+    assert torch.equal(m.backbone.pos_embed[:, 0], src.pos_embed[:, 0])  # cls pos untouched
+
+
+def test_clip_feature_is_the_512d_projected_image_embedding():
+    m = build_classifier("clip_vitb16", num_classes=62, pretrained=False)
+    assert m.feat_dim == 512
+    assert m.backbone.patch_embed.grid_size == (14, 14)
+
+
+def test_norm_stats_come_from_timm_config():
+    mean, std = model_norm_stats("dinov2_vitb14")
+    assert mean == pytest.approx((0.485, 0.456, 0.406))
+    mean, std = model_norm_stats("clip_vitb16")
+    assert mean == pytest.approx((0.48145466, 0.4578275, 0.40821073))
+
+
+def test_head_roundtrip_and_external_head(tmp_path):
+    torch.manual_seed(0)
+    m = build_classifier("test_vit", num_classes=4, pretrained=False)
+    w, b = torch.randn(4, m.feat_dim), torch.randn(4)
+    p = save_head(tmp_path / "head.pt", w, b, backbone="test_vit")
+    load_head(m, p)
+    assert torch.equal(m.head.weight.data, w) and torch.equal(m.head.bias.data, b)
+
+
+def test_load_head_rejects_wrong_backbone(tmp_path):
+    m = build_classifier("test_vit", num_classes=4, pretrained=False)
+    p = save_head(tmp_path / "h.pt", torch.zeros(4, m.feat_dim), torch.zeros(4), backbone="clip_vitb16")
+    with pytest.raises(ValueError):
+        load_head(m, p)
+
+
+def test_feat_norm_head_l2_normalises_features(tmp_path):
+    m = build_classifier("test_vit", num_classes=4, pretrained=False).eval()
+    p = save_head(tmp_path / "h.pt", torch.randn(4, m.feat_dim), torch.zeros(4), backbone="test_vit", feat_norm=True)
+    load_head(m, p)
+    x = torch.randn(3, 3, 224, 224)
+    assert torch.allclose(m.features(x).norm(dim=-1), torch.ones(3), atol=1e-5)
+
+
+def test_grad_checkpointing_gives_same_gradients():
+    x = torch.randn(2, 3, 224, 224)
+    grads = []
+    for ckpt in (False, True):
+        torch.manual_seed(0)
+        m = build_classifier("test_vit", num_classes=4, pretrained=False, grad_checkpointing=ckpt).train()
+        m(x).sum().backward()
+        grads.append(m.backbone.patch_embed.proj.weight.grad.clone())
+    assert torch.allclose(grads[0], grads[1], atol=1e-5)
