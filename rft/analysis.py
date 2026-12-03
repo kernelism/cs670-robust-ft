@@ -30,12 +30,16 @@ from .evaluate import read_preds
 from .utils import resolve_data_dir
 
 SPLITS = ("train", "id_val", "id_test", "val", "test")
-METHOD_ORDER = ["zeroshot", "lp", "ft", "lpft", "wise"]
-COMPARISONS = [("lpft", "ft"), ("wise", "ft"), ("lpft", "lp"), ("wise", "lp"), ("wise", "lpft")]
-# Fixed method -> colour (validated categorical slots 1-5, light mode), never re-assigned by rank.
-METHOD_COLORS = {"lp": "#257de0", "ft": "#f47230", "lpft": "#00b894", "wise": "#f2a600", "zeroshot": "#ee7fac"}
-METHOD_MARKERS = {"lp": "o", "ft": "s", "lpft": "^", "wise": "D", "zeroshot": "v"}
-METHOD_LABELS = {"lp": "LP", "ft": "FT", "lpft": "LP-FT", "wise": "WiSE-FT", "zeroshot": "Zero-shot"}
+METHOD_ORDER = ["zeroshot", "lp", "ft", "ft_zs", "lpft", "wise", "wise_zs"]
+WISE_METHODS = ("wise", "wise_zs")
+COMPARISONS = [("lpft", "ft"), ("wise", "ft"), ("lpft", "lp"), ("wise", "lp"), ("wise", "lpft"),
+               ("ft_zs", "zeroshot"), ("wise_zs", "ft_zs"), ("wise_zs", "zeroshot")]
+# Fixed method -> colour (validated categorical slots, light mode), never re-assigned by rank.
+METHOD_COLORS = {"lp": "#257de0", "ft": "#f47230", "lpft": "#00b894", "wise": "#f2a600", "zeroshot": "#ee7fac",
+                 "ft_zs": "#008a17", "wise_zs": "#6a4ce2"}
+METHOD_MARKERS = {"lp": "o", "ft": "s", "lpft": "^", "wise": "D", "zeroshot": "v", "ft_zs": "P", "wise_zs": "X"}
+METHOD_LABELS = {"lp": "LP", "ft": "FT", "lpft": "LP-FT", "wise": "WiSE-FT", "zeroshot": "Zero-shot",
+                 "ft_zs": "FT (zero-shot init)", "wise_zs": "WiSE-FT (zero-shot)"}
 SETTING = ["backbone", "train_subset", "lora_rank"]
 
 
@@ -53,10 +57,15 @@ def discover_runs(outputs) -> pd.DataFrame:
                          train_subset=info.get("train_subset") or 0, lora_rank=info.get("lora_rank") or 0,
                          alpha=info.get("alpha"), wise_group=info.get("wise_group"),
                          ft_method=info.get("ft_method"), status=info.get("status", "done"),
+                         init_head_hash=info.get("init_head_hash") or info.get("head_hash"),
+                         theta0_head_hash=info.get("theta0_head_hash"),
+                         theta1_init_head_hash=info.get("theta1_init_head_hash"),
                          splits=",".join(splits)))
     df = pd.DataFrame(rows)
     if df.empty:
         return df
+    for c in ("init_head_hash", "theta0_head_hash", "theta1_init_head_hash", "ft_method"):
+        df[c] = df[c].fillna("").astype(str)
     df["lr"] = pd.to_numeric(df["lr"], errors="coerce")
     df["seed"] = pd.to_numeric(df["seed"], errors="coerce").fillna(0).astype(int)
     return df
@@ -129,27 +138,72 @@ def _agg(group: pd.DataFrame) -> dict:
     return out
 
 
+def _same_lr(a, b) -> bool:
+    if pd.isna(a) or pd.isna(b):
+        return pd.isna(a) and pd.isna(b)
+    return bool(np.isclose(a, b, rtol=1e-6, atol=0))
+
+
+def _pick_lr(g: pd.DataFrame):
+    """Choose the lr on seed 0 alone (the grid is run with seed 0), then keep every seed at that lr."""
+    s0 = 0 if (g.seed == 0).any() else int(g.seed.min())
+    cand = g[g.seed == s0]
+    if "id_val_acc" in cand and cand.id_val_acc.notna().any():
+        lr = cand.loc[cand.id_val_acc.idxmax(), "lr"]
+    else:
+        lr = cand.lr.iloc[0]
+    chosen = g[[_same_lr(x, lr) for x in g.lr]]
+    return chosen, (None if pd.isna(lr) else float(lr)), s0
+
+
 def select(summary: pd.DataFrame) -> pd.DataFrame:
+    """One row per (setting, method, starting head): lr picked on seed-0 id_val, metrics averaged over all
+    seeds at that lr. WiSE: one row per (setting, theta0 head, theta1 method, theta1 lr) - groups are
+    never averaged together; the group whose theta1 is the selected config is the plain "wise"/"wise_zs"
+    row, the others are named rows like "wise[lpft lr=1e-05]"."""
     rows = []
-    non_wise = summary[summary.method != "wise"]
-    for key, g in non_wise.groupby(SETTING + ["method"], dropna=False):
-        cfg = g.groupby(g.lr.fillna(-1))["id_val_acc"].mean() if "id_val_acc" in g else None
-        best_lr = cfg.idxmax() if cfg is not None and cfg.notna().any() else -1
-        chosen = g[g.lr.fillna(-1) == best_lr]
-        rows.append({**dict(zip(SETTING + ["method"], key)), "lr": None if best_lr == -1 else best_lr,
-                     "n_configs": int(g.lr.fillna(-1).nunique()), **_agg(chosen)})
+    base = summary[~summary.method.isin(WISE_METHODS)]
+    for key, g in base.groupby(SETTING + ["method"], dropna=False):
+        method = key[-1]
+        sizes = g.groupby("init_head_hash").size().sort_index()
+        primary = sizes.idxmax()
+        for h, gh in g.groupby("init_head_hash"):
+            chosen, lr, s0 = _pick_lr(gh)
+            label = method if h == primary else f"{method}[head={h[:8]}]"
+            rows.append({**dict(zip(SETTING, key[:-1])), "method": label, "base_method": method,
+                         "init_head_hash": h, "lr": lr, "selected_on_seed": s0,
+                         "n_configs": int(gh.lr.fillna(-1).nunique()),
+                         "chosen_runs": ";".join(chosen.sort_values("seed").run), **_agg(chosen)})
+    sel = pd.DataFrame(rows)
     w = wise_table(summary)
     if not w.empty:
         picked = w[w.chosen_on_id_val]
-        for key, g in picked.groupby(SETTING, dropna=False):
-            rows.append({**dict(zip(SETTING, key)), "method": "wise", "lr": g.lr.iloc[0],
-                         "alpha": ",".join(f"{a:g}" for a in g.alpha), "n_configs": int(g.wise_group.nunique()),
-                         **_agg(g)})
+        keys = SETTING + ["theta0_head_hash", "ft_method", "lr"]
+
+        def in_setting(df, setting):
+            return np.logical_and.reduce([df[c] == v for c, v in setting.items()])
+
+        for key, g in picked.groupby(keys, dropna=False):
+            setting = dict(zip(SETTING, key[:len(SETTING)]))
+            h0, ftm, lr = key[len(SETTING):]
+            wm = g.method.iloc[0]
+            theta1_rows = (sel[(sel.base_method == ftm) & (sel.init_head_hash == g.theta1_init_head_hash.iloc[0])
+                               & in_setting(sel, setting)] if not sel.empty else sel)
+            if len(theta1_rows):  # is theta1 the selected config of its method?
+                is_sel = any(_same_lr(x, lr) for x in theta1_rows.lr)
+            else:  # theta1 runs are not in these outputs: plain label only if this is the only group
+                same = picked[(picked.method == wm) & in_setting(picked, setting)]
+                is_sel = same.groupby(["theta0_head_hash", "ft_method", "lr"], dropna=False).ngroups == 1
+            label = wm if is_sel else f"{wm}[{ftm} lr={lr:g}]"
+            rows.append({**setting, "method": label, "base_method": wm, "theta0_head_hash": h0, "ft_method": ftm,
+                         "lr": lr, "alpha": ",".join(f"{a:g}" for a in g.sort_values("seed").alpha),
+                         "n_configs": int(g.wise_group.nunique()),
+                         "chosen_runs": ";".join(g.sort_values("seed").run), **_agg(g)})
     return pd.DataFrame(rows)
 
 
 def wise_table(summary: pd.DataFrame) -> pd.DataFrame:
-    w = summary[summary.method == "wise"].copy()
+    w = summary[summary.method.isin(WISE_METHODS)].copy()
     if w.empty:
         return w
     w["wise_group"] = w.wise_group.fillna(w.run.str.rsplit("/", n=1).str[0])
@@ -166,7 +220,9 @@ def wise_table(summary: pd.DataFrame) -> pd.DataFrame:
 
 # ------------------------------------------------------------------------------- drift analysis
 def representatives(selected: pd.DataFrame) -> pd.DataFrame:
-    return selected[["method", *SETTING, "rep_run", "rep_dir"]].rename(columns={"rep_run": "run", "rep_dir": "dir"})
+    """Drift analysis uses the plain-labelled rows only (selected config, lowest seed)."""
+    plain = selected[~selected.method.str.contains(r"\[", regex=True)]
+    return plain[["method", *SETTING, "rep_run", "rep_dir"]].rename(columns={"rep_run": "run", "rep_dir": "dir"})
 
 
 def _setting_meta(meta, train_subset, subset_seed=0):
@@ -263,49 +319,102 @@ def drift_tables(reps: pd.DataFrame, meta, classes, cache, n_boot=1000) -> dict:
             for k, v in T.items()}
 
 
-def method_deltas(tables: dict):
-    """OOD accuracy and ID->OOD drop per group, method vs method, per setting."""
+def method_deltas(reps: pd.DataFrame, cache: PredCache, classes=None, n_boot: int = 1000, seed: int = 0):
+    """Method-vs-method deltas with paired bootstrap CIs (both methods' predictions on the same test
+    images are resampled jointly), overall and per region / class / test year.
+    acc_ood: acc_a - acc_b on test. acc_drop: (id_a - ood_a) - (id_b - ood_b), id_test and test pairs
+    resampled independently of each other (they are different images)."""
+    cat = dict(enumerate(classes)) if classes else {}
+    rng = np.random.default_rng(seed)
     long = []
-    specs = [("region", tables["per_region"], "region_name"),
-             ("class", tables["per_class_drop"], "category" if tables["per_class_drop"].category.notna().any() else "y")]
-    py = tables["per_year"]
-    if not py.empty:
-        yr = py[py.split == "test"].rename(columns={"acc": "acc_ood"})
-        specs.append(("year_test", yr, "year"))
-    for dim, t, col in specs:
-        if t.empty:
-            continue
-        for setting, g in t.groupby("setting"):
-            have = set(g.method)
-            for a, b in COMPARISONS:
-                if a not in have or b not in have:
-                    continue
-                ga, gb = g[g.method == a].set_index(col), g[g.method == b].set_index(col)
-                common = ga.index.intersection(gb.index)
-                for metric in ["acc_ood", "acc_drop"]:
-                    if metric not in g:
+    for _, g in reps.groupby(SETTING, dropna=False):
+        have = {r.method: r for r in g.itertuples()}
+        setting = _setting_name(g.iloc[0])
+        for a, b in COMPARISONS:
+            if a not in have or b not in have:
+                continue
+            frames = {}
+            for split in ("id_test", "test"):
+                da, db = cache.get(have[a].dir, split), cache.get(have[b].dir, split)
+                if da is None or db is None:
+                    break
+                frames[split] = da[["idx", "y", "region_name", "year", "correct"]].merge(
+                    db[["idx", "correct"]], on="idx", suffixes=("_a", "_b"))
+            if len(frames) < 2:
+                continue
+            pi, po = frames["id_test"], frames["test"]
+            for dim, col in (("overall", None), ("region", "region_name"), ("class", "y"), ("year_test", "year")):
+                groups = [("all", po)] if col is None else list(po.groupby(col))
+                for grp, go in groups:
+                    label = cat.get(grp, grp) if dim == "class" else grp
+                    base = dict(setting=setting, backbone=have[a].backbone, dimension=dim, group=label,
+                                comparison=f"{a} - {b}", n_ood=len(go))
+                    so = M.paired_delta_samples(go.correct_a, go.correct_b, n_boot, rng)
+                    oa, ob = go.correct_a.mean(), go.correct_b.mean()
+                    long.append(dict(base, metric="acc_ood", value_a=oa, value_b=ob, delta=oa - ob,
+                                     delta_lo=np.quantile(so, 0.025), delta_hi=np.quantile(so, 0.975)))
+                    if dim == "year_test":
+                        continue  # test years never occur in id_test, so there is no per-year drop
+                    gi = pi if col is None else pi[pi[col] == grp]
+                    if len(gi) == 0:
                         continue
-                    for grp in common:
-                        va, vb = ga.at[grp, metric], gb.at[grp, metric]
-                        if pd.isna(va) or pd.isna(vb):
-                            continue
-                        long.append(dict(setting=setting, backbone=g.backbone.iloc[0], dimension=dim, group=grp,
-                                         comparison=f"{a} - {b}", metric=metric, value_a=va, value_b=vb,
-                                         delta=va - vb,
-                                         n_ood=int(ga.at[grp, "n_ood"]) if "n_ood" in ga else int(ga.at[grp, "n"])))
-    long = pd.DataFrame(long)
+                    si = M.paired_delta_samples(gi.correct_a, gi.correct_b, n_boot, rng)
+                    ia, ib = gi.correct_a.mean(), gi.correct_b.mean()
+                    dd = si - so
+                    long.append(dict(base, metric="acc_drop", value_a=ia - oa, value_b=ib - ob,
+                                     delta=(ia - oa) - (ib - ob), delta_lo=np.quantile(dd, 0.025),
+                                     delta_hi=np.quantile(dd, 0.975), n_id=len(gi)))
+    return pd.DataFrame(long)
+
+
+def seed_deltas(selected: pd.DataFrame, summary: pd.DataFrame) -> pd.DataFrame:
+    """Per-seed deltas between the selected configs (seed i of method a vs seed i of method b)."""
+    rows = []
+    by_run = summary.set_index("run")
+    reps = selected[~selected.method.str.contains(r"\[", regex=True)]
+    for _, g in reps.groupby(SETTING, dropna=False):
+        runs = {r.method: r.chosen_runs.split(";") for r in g.itertuples()}
+        setting = _setting_name(g.iloc[0])
+        for a, b in COMPARISONS:
+            if a not in runs or b not in runs:
+                continue
+            sa = {int(by_run.loc[r, "seed"]): by_run.loc[r] for r in runs[a]}
+            sb = {int(by_run.loc[r, "seed"]): by_run.loc[r] for r in runs[b]}
+            for sd in sorted(set(sa) & set(sb)):
+                for metric, col in (("acc_ood", "ood_acc"), ("acc_drop", "id_ood_gap"),
+                                    ("worst_region_ood", "worst_region_ood"), ("acc_id", "id_acc")):
+                    if col in sa[sd] and col in sb[sd]:
+                        rows.append(dict(setting=setting, comparison=f"{a} - {b}", seed=sd, metric=metric,
+                                         value_a=sa[sd][col], value_b=sb[sd][col],
+                                         delta=sa[sd][col] - sb[sd][col], run_a=sa[sd].name, run_b=sb[sd].name))
+    return pd.DataFrame(rows)
+
+
+def deltas_summary(long: pd.DataFrame, seeds: pd.DataFrame) -> pd.DataFrame:
     if long.empty:
-        return long, long
+        return long
     rows = []
     for key, g in long.groupby(["setting", "backbone", "dimension", "comparison", "metric"]):
-        better = (g.delta > 0) if key[-1] == "acc_ood" else (g.delta < 0)
-        worst_b = g.loc[g.value_b.idxmin()] if key[-1] == "acc_ood" else g.loc[g.value_b.idxmax()]
+        metric = key[-1]
+        better = (g.delta > 0) if metric == "acc_ood" else (g.delta < 0)
+        sig = (g.delta_lo > 0) if metric == "acc_ood" else (g.delta_hi < 0)
+        worse_sig = (g.delta_hi < 0) if metric == "acc_ood" else (g.delta_lo > 0)
+        worst_b = g.loc[g.value_b.idxmin()] if metric == "acc_ood" else g.loc[g.value_b.idxmax()]
         w = g.n_ood / g.n_ood.sum()
-        rows.append(dict(zip(["setting", "backbone", "dimension", "comparison", "metric"], key),
-                         n_groups=len(g), n_improved=int(better.sum()), mean_delta=g.delta.mean(),
-                         weighted_mean_delta=float((w * g.delta).sum()), median_delta=g.delta.median(),
-                         baseline_worst_group=worst_b.group, delta_on_baseline_worst=worst_b.delta))
-    return long, pd.DataFrame(rows)
+        r = dict(zip(["setting", "backbone", "dimension", "comparison", "metric"], key), n_groups=len(g),
+                 n_improved=int(better.sum()), n_improved_ci=int(sig.sum()), n_worse_ci=int(worse_sig.sum()),
+                 mean_delta=g.delta.mean(), weighted_mean_delta=float((w * g.delta).sum()),
+                 median_delta=g.delta.median(), baseline_worst_group=worst_b.group,
+                 delta_on_baseline_worst=worst_b.delta, delta_on_baseline_worst_lo=worst_b.delta_lo,
+                 delta_on_baseline_worst_hi=worst_b.delta_hi, n_seed_pairs=0, seed_delta_mean=np.nan,
+                 seed_delta_std=np.nan)
+        if key[2] == "overall" and not seeds.empty:
+            sd = seeds[(seeds.setting == key[0]) & (seeds.comparison == key[3]) & (seeds.metric == metric)]
+            if len(sd):
+                r.update(n_seed_pairs=len(sd), seed_delta_mean=sd.delta.mean(),
+                         seed_delta_std=sd.delta.std(ddof=1) if len(sd) > 1 else np.nan)
+        rows.append(r)
+    return pd.DataFrame(rows)
 
 
 # ------------------------------------------------------------------------------- figures
@@ -471,9 +580,11 @@ def main(argv=None):
     tables = drift_tables(reps, meta, classes, cache, n_boot=a.n_boot)
     for name, t in tables.items():
         t.to_csv(out / f"{name}.csv", index=False)
-    long, summ = method_deltas(tables)
+    long = method_deltas(reps, cache, classes, n_boot=a.n_boot)
+    seeds = seed_deltas(selected, summary)
     long.to_csv(out / "method_deltas.csv", index=False)
-    summ.to_csv(out / "method_deltas_summary.csv", index=False)
+    seeds.to_csv(out / "method_deltas_seeds.csv", index=False)
+    deltas_summary(long, seeds).to_csv(out / "method_deltas_summary.csv", index=False)
 
     cat = dict(enumerate(classes)) if classes else {}
     covs = {}
@@ -498,7 +609,8 @@ def main(argv=None):
             same = (summary.backbone == first.backbone) & (summary.train_subset == first.train_subset) & \
                    (summary.lora_rank == first.lora_rank)
             ends = selected[(selected.backbone == first.backbone) & (selected.train_subset == first.train_subset)
-                            & (selected.lora_rank == first.lora_rank) & selected.method.isin(["lp", "ft", "lpft"])]
+                            & (selected.lora_rank == first.lora_rank)
+                            & selected.method.isin(["zeroshot", "lp", "ft", "ft_zs", "lpft"])]
             ends = summary[same & summary.run.isin(ends.rep_run)]
             safe = grp.replace("/", "_")
             fig_wise_curve(g, ends, out / "figures" / f"wise_curve_{safe}.png",

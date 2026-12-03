@@ -95,3 +95,16 @@ def test_coverage_counts_and_shares():
     c = M.coverage(meta, "region_name").set_index("region_name")
     assert c.loc["A", "n_train"] == 3 and c.loc["B", "share_train"] == pytest.approx(0.25)
     assert c.loc["C", "n_train"] == 0 and c.loc["C", "n_test"] == 1
+
+
+def test_paired_bootstrap_of_identical_predictions_has_zero_width():
+    c = np.random.default_rng(0).random(500) < 0.6
+    d, lo, hi = M.paired_delta_ci(c, c, n_boot=200, seed=0)
+    assert d == 0 and lo == 0 and hi == 0  # an unpaired bootstrap would give a wide interval here
+
+
+def test_paired_bootstrap_hand_example():
+    a = np.array([1, 1, 0, 0] * 100, dtype=bool)
+    b = np.array([1, 0, 0, 0] * 100, dtype=bool)
+    d, lo, hi = M.paired_delta_ci(a, b, n_boot=500, seed=0)
+    assert d == pytest.approx(0.25) and lo < 0.25 < hi and lo > 0.15

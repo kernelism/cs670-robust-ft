@@ -174,3 +174,23 @@ def coverage(meta: pd.DataFrame, by, splits=("train", "id_val", "id_test", "val"
     t.columns = [f"n_{s}" for s in t.columns]
     t["share_train"] = t["n_train"] / max(1, t["n_train"].sum())
     return t.reset_index()
+
+
+def paired_delta_samples(ca, cb, n_boot=1000, rng=None) -> np.ndarray:
+    """Paired bootstrap of acc(a) - acc(b) on the same examples. Resampling example indices jointly
+    equals a multinomial over the four (correct_a, correct_b) cells; only the discordant cells move."""
+    rng = rng if rng is not None else np.random.default_rng(0)
+    ca, cb = np.asarray(ca, bool), np.asarray(cb, bool)
+    n = len(ca)
+    if n == 0:
+        return np.full(n_boot, np.nan)
+    cells = np.array([(ca & ~cb).sum(), (~ca & cb).sum(), (ca & cb).sum() + (~ca & ~cb).sum()])
+    draws = rng.multinomial(n, cells / n, size=n_boot)
+    return (draws[:, 0] - draws[:, 1]) / n
+
+
+def paired_delta_ci(ca, cb, n_boot=1000, seed=0, level=0.95):
+    s = paired_delta_samples(ca, cb, n_boot, np.random.default_rng(seed))
+    a = (1 - level) / 2
+    d = float(np.mean(np.asarray(ca, bool)) - np.mean(np.asarray(cb, bool)))
+    return d, float(np.quantile(s, a)), float(np.quantile(s, 1 - a))
