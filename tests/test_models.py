@@ -94,3 +94,11 @@ def test_grad_checkpointing_gives_same_gradients():
         m(x).sum().backward()
         grads.append(m.backbone.patch_embed.proj.weight.grad.clone())
     assert torch.allclose(grads[0], grads[1], atol=1e-5)
+
+
+def test_test_vit_pretrained_init_is_fixed_regardless_of_global_seed():
+    torch.manual_seed(1)
+    a = build_classifier("test_vit", num_classes=4)
+    torch.manual_seed(2)
+    b = build_classifier("test_vit", num_classes=4)
+    assert torch.equal(a.backbone.patch_embed.proj.weight, b.backbone.patch_embed.proj.weight)

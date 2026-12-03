@@ -26,14 +26,18 @@ BACKBONES = {
         timm_name="vit_base_patch16_clip_224.openai",
         kwargs=dict(),  # keep the 768->512 projection head (no classifier)
     ),
-    # tiny random-init ViT for tests; never downloads
-    "test_vit": dict(timm_name="test_vit", kwargs=dict(img_size=224, num_classes=0), pretrained=False),
+    # tiny ViT for tests; never downloads. Its "pretrained" weights are a fixed-seed init, so
+    # every stage (LP, FT, WiSE theta0) sees the same starting backbone.
+    "test_vit": dict(timm_name="test_vit", kwargs=dict(img_size=224, num_classes=0), fixed_init_seed=1234),
 }
 
 
 def create_backbone(name: str, pretrained: bool = True) -> nn.Module:
     spec = BACKBONES[name]
-    pretrained = pretrained and spec.get("pretrained", True)
+    if "fixed_init_seed" in spec:
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(spec["fixed_init_seed"])
+            return timm.create_model(spec["timm_name"], pretrained=False, **spec["kwargs"])
     return timm.create_model(spec["timm_name"], pretrained=pretrained, **spec["kwargs"])
 
 
@@ -109,3 +113,63 @@ def load_head(model: Classifier, path) -> dict:
         model.head.bias.copy_(b)
     model.feat_norm = bool(obj.get("feat_norm", False))
     return obj
+
+
+# ---------------------------------------------------------------------------------------------
+# LoRA fallback (only if full FT cannot fit; then use it for every method of that backbone).
+# ---------------------------------------------------------------------------------------------
+class LoRALinear(nn.Module):
+    """y = base(x) + scale * x A^T B^T, base frozen; B starts at zero so the update starts at 0."""
+
+    def __init__(self, base: nn.Linear, rank: int, alpha: float | None = None):
+        super().__init__()
+        self.base = base
+        for p in self.base.parameters():
+            p.requires_grad_(False)
+        self.rank = rank
+        self.scale = float(alpha if alpha is not None else rank) / rank
+        self.lora_A = nn.Parameter(torch.empty(rank, base.in_features))
+        self.lora_B = nn.Parameter(torch.zeros(base.out_features, rank))
+        nn.init.kaiming_uniform_(self.lora_A, a=5 ** 0.5)
+
+    def forward(self, x):
+        return self.base(x) + self.scale * F.linear(F.linear(x, self.lora_A), self.lora_B)
+
+    def merged_weight(self):
+        return self.base.weight + self.scale * self.lora_B @ self.lora_A
+
+
+LORA_TARGETS = ("attn.qkv", "attn.proj")
+
+
+def apply_lora(model: Classifier, rank: int, alpha: float | None = None) -> Classifier:
+    """Freeze the backbone and add LoRA factors to every attention qkv/proj linear. Head stays trainable."""
+    for p in model.backbone.parameters():
+        p.requires_grad_(False)
+    targets = [n for n, m in model.backbone.named_modules()
+               if isinstance(m, nn.Linear) and n.endswith(LORA_TARGETS)]
+    for name in targets:
+        parent_name, _, child = name.rpartition(".")
+        parent = model.backbone.get_submodule(parent_name)
+        setattr(parent, child, LoRALinear(getattr(parent, child), rank, alpha))
+    model.lora_rank = rank
+    return model
+
+
+def merged_state_dict(model: Classifier) -> dict:
+    """Plain-Classifier state dict (LoRA folded in: W0 + scale*B@A). WiSE on a LoRA run then
+    interpolates merged weights, i.e. theta0 + alpha * dW for the adapted linears."""
+    sd = {}
+    lora_mods = {n: m for n, m in model.named_modules() if isinstance(m, LoRALinear)}
+    for k, v in model.state_dict().items():
+        owner = next((n for n in lora_mods if k.startswith(n + ".")), None)
+        if owner is None:
+            sd[k] = v.detach().clone()
+            continue
+        leaf = k[len(owner) + 1:]
+        if leaf == "base.weight":
+            sd[f"{owner}.weight"] = lora_mods[owner].merged_weight().detach().clone()
+        elif leaf == "base.bias":
+            sd[f"{owner}.bias"] = v.detach().clone()
+        # lora_A / lora_B are folded into the weight
+    return sd

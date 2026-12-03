@@ -107,11 +107,10 @@ def main(argv=None):
     ap.add_argument("--num_workers", type=int)
     ap.add_argument("--num_classes", type=int, default=62)
     ap.add_argument("--device")
-    ap.add_argument("--no_pretrained", action="store_true", help="tests only")
     a = ap.parse_args(argv)
     device = get_device(a.device)
     data_dir = resolve_data_dir(a.data_dir)
-    model = build_classifier(a.backbone, a.num_classes, pretrained=not (a.no_pretrained or a.ckpt))
+    model = build_classifier(a.backbone, a.num_classes, pretrained=not a.ckpt)
     if a.ckpt:
         load_model_weights(model, a.ckpt)
     if a.head:

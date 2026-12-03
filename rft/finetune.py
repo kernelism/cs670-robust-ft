@@ -1,0 +1,289 @@
+"""Full fine-tuning (FT) and LP-FT.
+
+  FT:    python -m rft.finetune --config configs/dinov2_vitb14.yaml --method ft   --lr 3e-5 --seed 0
+  LP-FT: python -m rft.finetune --config configs/dinov2_vitb14.yaml --method lpft --lr 1e-5 --seed 0 \
+             --init_head outputs/lp_dinov2_vitb14/head.pt
+
+AdamW, linear warmup + cosine decay (per optimizer step), grad clipping, gradient accumulation
+to a fixed --effective_batch whatever the micro --batch_size. id_val accuracy after every epoch
+selects the checkpoint (best.pt); final.pt is the last epoch. last.pt holds the full training
+state and is rewritten (atomically) every epoch, so rerunning the same command resumes.
+After training, best.pt is evaluated on --eval_splits -> outputs/<run>/preds_<split>.parquet.
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from .data import EVAL_SPLITS, FMoWDataset, build_transform, load_metadata, make_loader, stratified_subset
+from .evaluate import predict, predict_logits
+from .models import apply_lora, build_classifier, load_head, merged_state_dict, model_norm_stats
+from .utils import (amp_dtype, atomic_torch_save, autocast, default_num_workers, get_device, load_yaml,
+                    resolve_data_dir, seed_everything, write_json)
+
+DEFAULTS = dict(
+    method="ft",            # ft | lpft (lpft requires init_head)
+    lr=3e-5,                # WiSE-FT App. D.2 default for CLIP ViT-B/16 end-to-end FT
+    weight_decay=0.1,       # WiSE-FT App. D.2
+    epochs=10,              # WiSE-FT App. D.2 (budget may force fewer; see BUDGET.md)
+    effective_batch=128,    # LP-FT paper App. B (ImageNet / CLIP ViT-B/16 runs)
+    batch_size=32,          # micro-batch; accumulation = effective_batch / batch_size
+    warmup_steps=None,      # None -> min(500, 10% of total steps); 500 is the WiSE-FT default
+    grad_clip=1.0,          # WiSE-FT App. D.2
+    seed=0,
+    train_subset=None,
+    subset_seed=0,          # fixed across methods/seeds so every run sees the same subset
+    init_head=None,
+    grad_checkpointing=False,
+    lora_rank=None,
+    lora_alpha=None,
+    num_classes=62,
+    eval_splits=list(EVAL_SPLITS),
+    eval_batch_size=None,
+    num_workers=None,
+    max_hours=None,
+    stop_after_epochs=None,
+    keep_epoch_ckpts=False,
+    out_dir="outputs",
+    ckpt_dir="checkpoints",
+    data_dir=None,
+    device=None,
+    log_every=50,
+)
+
+
+def make_lr_lambda(warmup: int, total: int):
+    warmup = max(0, int(warmup))
+
+    def f(step):
+        if step < warmup:
+            return (step + 1) / warmup
+        progress = (step - warmup) / max(1, total - warmup)
+        return 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
+
+    return f
+
+
+def setup_model(cfg: dict):
+    """Pretrained backbone + head. LP-FT: head from the LP head file. FT: random head (seeded)."""
+    torch.manual_seed(int(cfg.get("seed", 0)))
+    model = build_classifier(cfg["backbone"], int(cfg.get("num_classes", 62)),
+                             grad_checkpointing=bool(cfg.get("grad_checkpointing", False)))
+    if cfg.get("init_head"):
+        load_head(model, cfg["init_head"])
+    if cfg.get("lora_rank"):
+        apply_lora(model, int(cfg["lora_rank"]), alpha=cfg.get("lora_alpha"))
+    return model
+
+
+def default_run_name(cfg):
+    name = f"{cfg['method']}_{cfg['backbone']}_lr{cfg['lr']:g}_s{cfg['seed']}"
+    if cfg.get("train_subset"):
+        name += f"_n{cfg['train_subset']}"
+    if cfg.get("lora_rank"):
+        name += f"_lora{cfg['lora_rank']}"
+    return name
+
+
+def _weights_obj(model, cfg, epoch, extra=None):
+    return dict(model=merged_state_dict(model), backbone=cfg["backbone"], num_classes=cfg["num_classes"],
+                feat_norm=model.feat_norm, epoch=epoch, method=cfg["method"], lr=cfg["lr"], seed=cfg["seed"],
+                **(extra or {}))
+
+
+def train(cfg: dict) -> dict:
+    device = get_device(cfg.get("device"))
+    data_dir = resolve_data_dir(cfg.get("data_dir"))
+    run = cfg.get("run") or default_run_name(cfg)
+    run_dir, ck_dir = Path(cfg["out_dir"]) / run, Path(cfg["ckpt_dir"]) / run
+    ck_dir.mkdir(parents=True, exist_ok=True)
+    if cfg["method"] == "lpft" and not cfg.get("init_head"):
+        raise SystemExit("--method lpft needs --init_head <LP head.pt>")
+    if cfg["effective_batch"] % cfg["batch_size"] != 0:
+        raise SystemExit(f"effective_batch {cfg['effective_batch']} must be a multiple of batch_size {cfg['batch_size']}")
+    accum = cfg["effective_batch"] // cfg["batch_size"]
+
+    if (ck_dir / "final.pt").exists() and all((run_dir / f"preds_{s}.parquet").exists() for s in cfg["eval_splits"]):
+        print(f"[{run}] already done; skipping (delete {ck_dir} to retrain)")
+        return dict(status="done", run=run)
+
+    meta = load_metadata(data_dir)
+    train_meta = meta[meta.split == "train"]
+    keep = stratified_subset(train_meta, cfg["train_subset"], cfg["subset_seed"]) if cfg.get("train_subset") else None
+    mean, std = model_norm_stats(cfg["backbone"])
+    train_ds = FMoWDataset(data_dir, "train", build_transform(mean, std, train=True), indices=keep, meta=meta)
+    val_ds = FMoWDataset(data_dir, "id_val", build_transform(mean, std, train=False), meta=meta)
+    nw = default_num_workers(device) if cfg.get("num_workers") is None else int(cfg["num_workers"])
+    eval_bs = cfg.get("eval_batch_size") or 2 * cfg["batch_size"]
+    steps_per_epoch = (len(train_ds) // cfg["batch_size"]) // accum
+    if steps_per_epoch == 0:
+        raise SystemExit("train set smaller than one effective batch")
+    total_steps = steps_per_epoch * cfg["epochs"]
+    warmup = cfg["warmup_steps"] if cfg.get("warmup_steps") is not None else min(500, int(0.1 * total_steps))
+
+    model = setup_model(cfg).to(device)
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=cfg["lr"], weight_decay=cfg["weight_decay"])
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, make_lr_lambda(warmup, total_steps))
+    dt = amp_dtype(device)
+    scaler = torch.amp.GradScaler("cuda", enabled=dt == torch.float16)
+
+    state = dict(epoch=0, step=0, best_acc=-1.0, best_epoch=None, history=[])
+    if (ck_dir / "last.pt").exists():
+        ck = torch.load(ck_dir / "last.pt", map_location="cpu", weights_only=False)
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["optimizer"])
+        sched.load_state_dict(ck["scheduler"])
+        scaler.load_state_dict(ck["scaler"])
+        state = ck["state"]
+        print(f"[{run}] resumed after epoch {state['epoch']} (best id_val {state['best_acc']:.4f})")
+
+    info = dict(cfg, run=run, accum_steps=accum, steps_per_epoch=steps_per_epoch, total_steps=total_steps,
+                warmup_steps=warmup, n_train=len(train_ds), device=str(device), amp=str(dt),
+                trainable_params=sum(p.numel() for p in params))
+    print(f"[{run}] device={device} amp={dt} n_train={len(train_ds)} micro={cfg['batch_size']} x accum={accum} "
+          f"steps/epoch={steps_per_epoch} total={total_steps} warmup={warmup}", flush=True)
+
+    t_session = time.time()
+    epochs_this_session = 0
+    status = "done"
+    for epoch in range(state["epoch"] + 1, cfg["epochs"] + 1):
+        if cfg.get("max_hours") and state["history"]:
+            per_epoch = np.mean([h["seconds"] for h in state["history"][-3:]])
+            if (time.time() - t_session + 1.1 * per_epoch) / 3600 > cfg["max_hours"]:
+                status = "incomplete"
+                print(f"[{run}] stopping before epoch {epoch}: max_hours={cfg['max_hours']} would be exceeded")
+                break
+        if cfg.get("stop_after_epochs") and epochs_this_session >= cfg["stop_after_epochs"]:
+            status = "incomplete"
+            break
+        t0 = time.time()
+        epoch_seed = int(cfg["seed"]) * 10007 + epoch  # same shuffle + flips on resume
+        torch.manual_seed(epoch_seed)
+        loader = make_loader(train_ds, cfg["batch_size"], shuffle=True, num_workers=nw, device=device,
+                             seed=epoch_seed, drop_last=True)
+        model.train()
+        opt.zero_grad(set_to_none=True)
+        run_loss, n_seen = 0.0, 0
+        for i, (x, y, _) in enumerate(loader):
+            if i >= steps_per_epoch * accum:
+                break
+            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+            with autocast(device):
+                loss = F.cross_entropy(model(x), y)
+            scaler.scale(loss / accum).backward()
+            run_loss += loss.item() * len(y)
+            n_seen += len(y)
+            if (i + 1) % accum == 0:
+                if cfg["grad_clip"]:
+                    scaler.unscale_(opt)
+                    torch.nn.utils.clip_grad_norm_(params, cfg["grad_clip"])
+                scaler.step(opt)
+                scaler.update()
+                opt.zero_grad(set_to_none=True)
+                sched.step()
+                state["step"] += 1
+                if state["step"] % cfg["log_every"] == 0:
+                    rate = n_seen / (time.time() - t0)
+                    print(f"  ep{epoch} step {state['step']}/{total_steps} loss {run_loss / n_seen:.4f} "
+                          f"lr {sched.get_last_lr()[0]:.2e} {rate:.0f} img/s", flush=True)
+        val_loader = make_loader(val_ds, eval_bs, shuffle=False, num_workers=nw, device=device)
+        logits, yv, _ = predict_logits(model, val_loader, device, desc="id_val")
+        acc = float((logits.argmax(1) == yv).mean())
+        secs = time.time() - t0
+        state["history"].append(dict(epoch=epoch, train_loss=run_loss / max(1, n_seen), id_val_acc=acc,
+                                     seconds=round(secs, 1), lr_end=sched.get_last_lr()[0]))
+        state["epoch"] = epoch
+        print(f"[{run}] epoch {epoch}/{cfg['epochs']} loss {run_loss / max(1, n_seen):.4f} "
+              f"id_val {acc:.4f} ({secs / 60:.1f} min)", flush=True)
+        if acc > state["best_acc"]:
+            state["best_acc"], state["best_epoch"] = acc, epoch
+            atomic_torch_save(_weights_obj(model, cfg, epoch, dict(id_val_acc=acc)), ck_dir / "best.pt")
+        if cfg.get("keep_epoch_ckpts"):
+            atomic_torch_save(_weights_obj(model, cfg, epoch, dict(id_val_acc=acc)), ck_dir / f"epoch{epoch:03d}.pt")
+        atomic_torch_save(dict(model=model.state_dict(), optimizer=opt.state_dict(), scheduler=sched.state_dict(),
+                               scaler=scaler.state_dict(), state=state, cfg=cfg), ck_dir / "last.pt")
+        epochs_this_session += 1
+        write_json(dict(info, status="running", **state), run_dir / "run.json")
+
+    if status == "done" and state["epoch"] >= cfg["epochs"]:
+        atomic_torch_save(_weights_obj(model, cfg, state["epoch"]), ck_dir / "final.pt")
+        best = torch.load(ck_dir / "best.pt", map_location="cpu", weights_only=False)
+        eval_model = build_classifier(cfg["backbone"], cfg["num_classes"], pretrained=False)
+        eval_model.load_state_dict(best["model"])
+        eval_model.feat_norm = best["feat_norm"]
+        print(f"[{run}] evaluating best.pt (epoch {state['best_epoch']}) on {cfg['eval_splits']}", flush=True)
+        predict(eval_model, data_dir, run_dir, cfg["eval_splits"], build_transform(mean, std, train=False),
+                device, eval_bs, nw, meta=meta)
+    else:
+        status = "incomplete"
+    write_json(dict(info, status=status, **state), run_dir / "run.json")
+    return dict(status=status, run=run, **state)
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", help="YAML with defaults (CLI flags override)")
+    ap.add_argument("--backbone")
+    ap.add_argument("--run")
+    ap.add_argument("--method", choices=["ft", "lpft"])
+    ap.add_argument("--init_head")
+    ap.add_argument("--lr", type=float)
+    ap.add_argument("--weight_decay", type=float)
+    ap.add_argument("--epochs", type=int)
+    ap.add_argument("--batch_size", type=int, help="micro-batch per forward/backward")
+    ap.add_argument("--effective_batch", type=int, help="examples per optimizer step (fixed)")
+    ap.add_argument("--warmup_steps", type=int)
+    ap.add_argument("--grad_clip", type=float)
+    ap.add_argument("--seed", type=int)
+    ap.add_argument("--train_subset", type=int)
+    ap.add_argument("--subset_seed", type=int)
+    ap.add_argument("--grad_checkpointing", action="store_true", default=None)
+    ap.add_argument("--lora_rank", type=int)
+    ap.add_argument("--lora_alpha", type=float)
+    ap.add_argument("--num_classes", type=int)
+    ap.add_argument("--eval_splits", nargs="+")
+    ap.add_argument("--eval_batch_size", type=int)
+    ap.add_argument("--num_workers", type=int)
+    ap.add_argument("--max_hours", type=float, help="stop cleanly (resumable) before an epoch that would overrun")
+    ap.add_argument("--stop_after_epochs", type=int, help="end this session after k epochs (testing resume)")
+    ap.add_argument("--keep_epoch_ckpts", action="store_true", default=None)
+    ap.add_argument("--out_dir")
+    ap.add_argument("--ckpt_dir")
+    ap.add_argument("--data_dir")
+    ap.add_argument("--device")
+    ap.add_argument("--log_every", type=int)
+    return ap
+
+
+def resolve_cfg(argv=None) -> dict:
+    a = build_parser().parse_args(argv)
+    cfg = dict(DEFAULTS)
+    y = load_yaml(a.config)
+    y = {k: v for k, v in y.items() if k in DEFAULTS or k in ("backbone", "run")}
+    cfg.update(y)
+    cfg.update({k: v for k, v in vars(a).items() if v is not None and k != "config"})
+    if not cfg.get("backbone"):
+        raise SystemExit("--backbone (or config backbone:) is required")
+    if cfg.get("init_head") and cfg["method"] == "ft" and "--method" not in (argv or sys.argv):
+        cfg["method"] = "lpft"
+    for k in ("lr", "weight_decay"):
+        cfg[k] = float(cfg[k])
+    return cfg
+
+
+def main(argv=None):
+    cfg = resolve_cfg(argv)
+    seed_everything(int(cfg["seed"]))
+    return train(cfg)
+
+
+if __name__ == "__main__":
+    main()
