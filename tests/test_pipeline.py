@@ -24,7 +24,9 @@ def test_full_pipeline_end_to_end(contract, tmp_path):
                  "--batch_size", "8", "--effective_batch", "16", "--warmup_steps", "1", *common]
     finetune.main([*ft_common, "--method", "ft", "--lr", "1e-3", "--run", "ft"])
     finetune.main([*ft_common, "--method", "lpft", "--lr", "3e-4", "--init_head", str(head), "--run", "lpft"])
-    assert json.loads((out / "lpft" / "run.json").read_text())["method"] == "lpft"
+    lpft_meta = json.loads((out / "lpft" / "run.json").read_text())
+    assert lpft_meta["method"] == "lpft"
+    assert lpft_meta["init_head_hash"] == json.loads((out / "lp" / "run.json").read_text())["head_hash"]
 
     wise.main(["--backbone", "test_vit", "--lp_head", str(head), "--ft_ckpt", str(ck / "lpft" / "best.pt"),
                "--run", "wise_lpft", "--out_dir", str(out), "--alphas", "0", "0.5", "1", *common])

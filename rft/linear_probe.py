@@ -24,7 +24,7 @@ from sklearn.preprocessing import StandardScaler
 from .data import SPLITS, stratified_subset
 from .evaluate import write_preds
 from .features import load_features
-from .models import save_head
+from .models import head_hash, save_head
 from .utils import resolve_data_dir, write_json
 
 DEFAULT_CS = [1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0]
@@ -133,6 +133,7 @@ def main(argv=None):
         write_preds(run_dir, split, idx, y, logits)
         print(f"  {split}: acc={(logits.argmax(1) == y).mean():.4f} (n={len(y)})", flush=True)
     write_json(dict(method="lp", backbone=a.backbone, C=res["best_C"], train_subset=a.train_subset,
+                    head_hash=head_hash(run_dir / "head.pt"),
                     subset_seed=a.subset_seed, seed=0, feat_norm=a.feat_norm, n_train=int(len(ytr))),
                run_dir / "run.json")
     return run_dir
