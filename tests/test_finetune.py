@@ -27,8 +27,9 @@ def _weights(path):
 def test_ft_writes_checkpoints_preds_and_run_metadata(contract, tmp_path):
     finetune_main(_args(contract, tmp_path, "ft"))
     ck = tmp_path / "ckpt" / "ft"
-    for f in ["last.pt", "best.pt", "final.pt"]:
+    for f in ["best.pt", "final.pt"]:
         assert (ck / f).exists()
+    assert not (ck / "last.pt").exists()  # resume state (weights + AdamW, ~1 GB for ViT-B) dropped once done
     out = tmp_path / "outputs" / "ft"
     for s in EVAL:
         assert (out / f"preds_{s}.parquet").exists()
@@ -94,3 +95,8 @@ def test_lr_schedule_warms_up_then_cosine_decays():
     assert f(0) == pytest.approx(0.1) and f(9) == pytest.approx(1.0)
     assert f(60) == pytest.approx(0.5, abs=0.02)
     assert f(109) < 0.01
+
+
+def test_keep_last_keeps_the_resume_state(contract, tmp_path):
+    finetune_main(_args(contract, tmp_path, "kl", "--epochs", "1", "--keep_last"))
+    assert (tmp_path / "ckpt" / "kl" / "last.pt").exists()

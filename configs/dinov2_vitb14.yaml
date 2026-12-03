@@ -1,0 +1,27 @@
+# Fine-tuning config for dinov2_vitb14. CLI flags override any key here.
+# Where each default comes from:
+#   AdamW, weight_decay 0.1, cosine schedule with warmup, grad clip 1.0, lr 3e-5:
+#     WiSE-FT (Wortsman et al., CVPR 2022), App. D.2 defaults for CLIP ViT-B/16 end-to-end FT.
+#   effective batch 128: LP-FT (Kumar et al., ICLR 2022), App. B (its CLIP ViT-B/16 ImageNet runs).
+#   LP-FT uses a smaller lr than FT: LP-FT App. B (FT stage swept 1e-5..1e-4 vs FT 1e-4..1e-3 there).
+#     The LP-FT paper has no FMoW-WILDS / ViT recipe (its FMoW is a North-America -> Africa/Europe
+#     geo-split with a ResNet-50), so the grids below are ours: FT {1e-5, 3e-5, 1e-4} brackets the
+#     WiSE-FT default; LP-FT {3e-6, 1e-5, 3e-5} is the same grid shifted one half-decade lower,
+#     keeping the grid size equal (PLAN.md: same HP grid size for every method).
+#   epochs 5: compute budget (BUDGET.md); WiSE-FT used 10. FT and LP-FT always get the same epochs.
+backbone: dinov2_vitb14
+epochs: 5
+effective_batch: 128
+batch_size: 32          # micro-batch; fits a 16 GB T4 with AMP (BUDGET.md). Accumulation keeps 128.
+weight_decay: 0.1
+grad_clip: 1.0
+warmup_steps: null      # min(500, 10% of total steps)
+grad_checkpointing: false
+subset_seed: 0
+lora_rank: null         # fallback only if full FT does not fit; then use it for every method
+lp_head: "{out_dir}/lp_{backbone}{subset_tag}/head.pt"
+grids:
+  ft:   {lr: [1.0e-5, 3.0e-5, 1.0e-4]}
+  lpft: {lr: [3.0e-6, 1.0e-5, 3.0e-5]}
+# Plan: run each grid with seed 0, select lr on id_val (python -m rft.analysis), then
+# run seeds 1 and 2 for the selected FT and LP-FT lr (sweep --lr <best> --seeds 1 2).

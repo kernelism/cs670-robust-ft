@@ -51,6 +51,7 @@ DEFAULTS = dict(
     max_hours=None,
     stop_after_epochs=None,
     keep_epoch_ckpts=False,
+    keep_last=False,        # last.pt (weights + AdamW state, ~1 GB) is deleted once the run is done
     out_dir="outputs",
     ckpt_dir="checkpoints",
     data_dir=None,
@@ -222,6 +223,8 @@ def train(cfg: dict) -> dict:
         print(f"[{run}] evaluating best.pt (epoch {state['best_epoch']}) on {cfg['eval_splits']}", flush=True)
         predict(eval_model, data_dir, run_dir, cfg["eval_splits"], build_transform(mean, std, train=False),
                 device, eval_bs, nw, meta=meta)
+        if not cfg.get("keep_last") and (ck_dir / "last.pt").exists():
+            (ck_dir / "last.pt").unlink()
     else:
         status = "incomplete"
     write_json(dict(info, status=status, **state), run_dir / "run.json")
@@ -255,6 +258,7 @@ def build_parser():
     ap.add_argument("--max_hours", type=float, help="stop cleanly (resumable) before an epoch that would overrun")
     ap.add_argument("--stop_after_epochs", type=int, help="end this session after k epochs (testing resume)")
     ap.add_argument("--keep_epoch_ckpts", action="store_true", default=None)
+    ap.add_argument("--keep_last", action="store_true", default=None, help="keep last.pt after the run is done")
     ap.add_argument("--out_dir")
     ap.add_argument("--ckpt_dir")
     ap.add_argument("--data_dir")
