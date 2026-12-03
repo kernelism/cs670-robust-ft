@@ -139,5 +139,26 @@ Version chain:
   `STAGES` to the next stages, e.g. `["ft", "lpft"]`, then `["analysis"]`, then `["seeds", "analysis"]`.
   Upload a fresh `code.zip` if the code changed; the previous output's own copy of the code is ignored.
 
+- `RESUME_FROM` takes the attached input's `owner/slug` (or its `/kaggle/input/...` path). Mounts:
+  `/kaggle/input/notebooks/<owner>/<slug>` for a notebook output, `/kaggle/input/datasets/<owner>/<slug>`
+  for a dataset. `WISE_RUN` takes one LP-FT run name or a list (one WiSE run each); runs whose
+  `run.json` is not `done` are skipped and fail the stage after the others ran.
+
 Notebooks are generated: edit `scripts/make_notebooks.py`, then `python scripts/make_notebooks.py`
 (a test fails if the committed notebooks are stale).
+
+### Kaggle from the Mac (`scripts/kaggle_api.py`, needs the `kaggle` CLI)
+```bash
+python scripts/kaggle_api.py push-code                 # git HEAD -> new version of the code dataset
+python scripts/kaggle_api.py launch --name cs670-run3 --stages seeds wise analysis \
+    --resume-from <owner>/<slug> --best-lr ft=<lr>,lpft=<lr> --wise-seeds 0 1 2 --train-subset none [--dry-run]
+python scripts/kaggle_api.py status cs670-run3
+python scripts/kaggle_api.py download cs670-run3 --name run3    # -> kaggle_runs/run3/, no checkpoints/data
+python scripts/kaggle_api.py fetch --from <owner>/<slug> --name v2   # same, via a CPU kernel; prints a manifest
+```
+`launch` pushes a private GPU T4 x2 kernel (internet on) whose notebook is `notebooks/kaggle.ipynb` with the
+parameter lines replaced (`make_notebooks.kaggle_notebook`), so the stage commands have one source.
+It attaches the code dataset and the resume source; with no data among the inputs, the notebook builds it.
+Kernel slugs must start with `cs670-`; kernel folders are kept in `kaggle_runs/_kernels/`.
+Notebooks made in the web UI are invisible to the API (no versions: `status`/`output` 404, rejected as
+inputs). To continue from one, create a dataset from its Output in the web UI and pass that dataset.

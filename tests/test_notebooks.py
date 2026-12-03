@@ -163,3 +163,16 @@ def test_summary_prints_runs_csv_rows(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "lp_dinov2_vitb14_n40000" in out and "0.5123" in out
     assert "lp" in out and "ok" in out
+
+
+@pytest.mark.parametrize("name", NOTEBOOKS)
+def test_wise_accepts_one_run_name_or_a_list(name, monkeypatch, tmp_path):
+    for run in ("lpft_a", "lpft_b"):
+        (tmp_path / "outputs" / run).mkdir(parents=True)
+        (tmp_path / "outputs" / run / "run.json").write_text('{"status": "done"}')
+    one = _run_stage(name, monkeypatch, STAGES="wise", WISE_RUN="lpft_a", **_ns(name, tmp_path))
+    two = _run_stage(name, monkeypatch, STAGES="wise", WISE_RUN=["lpft_a", "lpft_b"], **_ns(name, tmp_path))
+    assert len(one) == 1 and "--run wise_lpft_a" in one[0]
+    assert len(two) == 2 and "--run wise_lpft_b" in two[1]
+    with pytest.raises(SystemExit, match="WISE_RUN"):
+        _run_stage(name, monkeypatch, STAGES="wise", **_ns(name, tmp_path))

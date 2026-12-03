@@ -37,14 +37,32 @@ GRID_INDEX = [0, 1, 2]              # which lrs of the config grid to run (ft / 
 BEST_LR = None                      # seeds stage: per-method lr from analysis/selected.csv,
                                     #   e.g. {"ft": 3e-5, "lpft": 1e-5} (CLIP may add "ft_zs")
 SEEDS = [1, 2]                      # seeds stage
-WISE_RUN = None                     # wise stage: an LP-FT run name, e.g. "lpft_dinov2_vitb14_lr1e-05_s0_n40000"
+WISE_RUN = None                     # wise stage: an LP-FT run name or a list (one per seed),
+                                    #   e.g. "lpft_dinov2_vitb14_lr1e-05_s0_n40000"
 EXTRA = ""                          # extra finetune flags, e.g. "--grad_checkpointing --batch_size 16"
+'''
+
+
+# where Kaggle mounts an attached input; shared with scripts/kaggle_api.py's fetch kernel
+RESOLVE_INPUT = '''
+def resolve_input(ref, root="/kaggle/input"):
+    """'owner/slug' of an attached notebook output or dataset -> its mount dir; a path is returned as is."""
+    if ref.startswith("/"):
+        return ref
+    owner, slug = ref.split("/")
+    for p in (f"{root}/notebooks/{owner}/{slug}", f"{root}/datasets/{owner}/{slug}", f"{root}/{slug}"):
+        if os.path.isdir(p):
+            return p
+    hits = sorted(h for depth in range(1, 4) for h in glob.glob(f"{root}/{'*/' * depth}{slug}") if os.path.isdir(h))
+    if hits:
+        return hits[0]
+    raise SystemExit(f"{ref} is not mounted under {root}: attach it as an input")
 '''
 
 
 def stage_cell(gpus_flag, disk_dir):
     return '''
-import os, subprocess, sys, time
+import json, os, subprocess, sys, time
 VALID = ("benchmark", "features", "lp", "ft", "lpft", "ft_zs", "seeds", "wise", "analysis")
 stages = [STAGES] if isinstance(STAGES, str) else list(STAGES)
 if any(s not in VALID for s in stages):
@@ -106,9 +124,22 @@ def run_stage(STAGE):
         for method, lr in BEST_LR.items():
             sh(f"python -m rft.sweep {cfg} --method {method} --lr {lr} --seeds {' '.join(map(str, SEEDS))} --all "
                f"{sub} __GPUS__ {deadline()} -- {common} --ckpt_dir {CKPT} {EXTRA}")
-    elif STAGE == "wise":      # theta0 = pretrained + LP head, theta1 = the LP-FT run's best.pt
-        sh(f"python -m rft.wise --backbone {BACKBONE} --lp_head {OUT}/lp_{BACKBONE}{tag}/head.pt "
-           f"--ft_ckpt {CKPT}/{WISE_RUN}/best.pt --run wise_{WISE_RUN} {common}")
+    elif STAGE == "wise":      # theta0 = pretrained + LP head, theta1 = each LP-FT run's best.pt
+        runs = [WISE_RUN] if isinstance(WISE_RUN, str) else list(WISE_RUN or [])
+        if not runs:
+            raise SystemExit('WISE_RUN must name the LP-FT run(s), e.g. "lpft_dinov2_vitb14_lr1e-05_s0_n40000"')
+        unfinished = []
+        for run in runs:   # only finished runs: an incomplete run's best.pt is not the run's result
+            info = os.path.join(OUT, run, "run.json")
+            status = json.load(open(info)).get("status") if os.path.exists(info) else "missing"
+            if status != "done":
+                print(f"!!! wise: skipping {run} (run.json status: {status})", flush=True)
+                unfinished.append(f"{run} ({status})")
+                continue
+            sh(f"python -m rft.wise --backbone {BACKBONE} --lp_head {OUT}/lp_{BACKBONE}{tag}/head.pt "
+               f"--ft_ckpt {CKPT}/{run}/best.pt --run wise_{run} {common}")
+        if unfinished:
+            raise SystemExit(f"wise skipped LP-FT runs that are not done: {', '.join(unfinished)}")
     elif STAGE == "analysis":
         sh(f"python -m rft.analysis --outputs {OUT} --data_dir {DATA} --out {OUT}/../analysis")
 
@@ -278,8 +309,9 @@ import os, glob, shutil, subprocess
 WORK = "/kaggle/working"
 OUT, CKPT, FEAT = f"{WORK}/outputs", f"{WORK}/checkpoints", f"{WORK}/features"
 MAX_HOURS = 11       # budget for the whole commit (Kaggle stops at 12 h)
-RESUME_FROM = None   # e.g. "/kaggle/input/<this-notebook-output>" to continue unfinished runs
+RESUME_FROM = None   # "owner/notebook-slug" of an attached previous output (or its /kaggle/input/... path)
 
+__RESOLVE_INPUT__
 # the code dataset, never a previous version's output copy of it (marked .notebook_copy)
 inner = sorted(p for p in glob.glob("/kaggle/input/**/rft/__init__.py", recursive=True)
                if not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(p)), ".notebook_copy")))
@@ -294,10 +326,12 @@ open(f"{CODE}/.notebook_copy", "w").close()
 !python -c "import torch, timm; print('torch', torch.__version__, 'timm', timm.__version__, 'gpus', torch.cuda.device_count())"
 
 if RESUME_FROM:
+    RESUME_FROM = resolve_input(RESUME_FROM)
+    print("RESUME_FROM =", RESUME_FROM)
     for d in ("outputs", "checkpoints", "features"):
         if os.path.isdir(f"{RESUME_FROM}/{d}"):
             shutil.copytree(f"{RESUME_FROM}/{d}", f"{WORK}/{d}", dirs_exist_ok=True)
-'''),
+'''.replace("__RESOLVE_INPUT__", RESOLVE_INPUT.strip())),
     code('''
 # ---- data: attached dataset, else build it here ----------------------------------------------
 def have_data(d):
@@ -326,6 +360,29 @@ print(pd.read_parquet(f"{DATA}/metadata.parquet").split.value_counts())
     code(STAGES),
     code(stage_cell("--gpus 0,1", "WORK")),
 ]
+
+
+# parameters a scripted Kaggle run may set (scripts/kaggle_api.py launch); each is one `NAME = ...` line above
+PARAMS = ("STAGES", "BACKBONE", "TRAIN_SUBSET", "GRID_INDEX", "BEST_LR", "SEEDS", "WISE_RUN", "EXTRA",
+          "MAX_HOURS", "RESUME_FROM")
+
+
+def kaggle_notebook(params):
+    """The Kaggle notebook with each `NAME = ...` parameter line replaced by `NAME = repr(value)`."""
+    import copy
+    import re
+    unknown = set(params) - set(PARAMS)
+    if unknown:
+        raise ValueError(f"unknown notebook parameters: {sorted(unknown)}")
+    cells = copy.deepcopy(kaggle)
+    for name, value in params.items():
+        pat = re.compile(rf"^{name} = .*$", re.M)
+        hits = [c for c in cells if c["cell_type"] == "code" and pat.search("".join(c["source"]))]
+        if len(hits) != 1 or len(pat.findall("".join(hits[0]["source"]))) != 1:
+            raise ValueError(f"parameter {name} must be assigned on exactly one line of the notebook")
+        src = pat.sub(lambda m: f"{name} = {value!r}   # set by scripts/kaggle_api.py", "".join(hits[0]["source"]))
+        hits[0]["source"] = src.splitlines(keepends=True)
+    return notebook(cells, "kaggle")
 
 
 def main():
