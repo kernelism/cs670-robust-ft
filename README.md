@@ -41,22 +41,31 @@ Every stage is one command; reruns skip finished work and resume unfinished work
 ```bash
 # 1. frozen features for all 5 splits (Mac: ~40 min DINOv2, ~30 min CLIP)
 python -m rft.features --backbone dinov2_vitb14                       # -> features/dinov2_vitb14/
+#    (--subset N for smoke tests writes features/<backbone>_sub<N>/, never the full-data cache)
 # 2. linear probe (full train, and the subset used for FT so LP-FT starts from a matching head)
 python -m rft.linear_probe --backbone dinov2_vitb14                   # -> outputs/lp_dinov2_vitb14/
 python -m rft.linear_probe --backbone dinov2_vitb14 --train_subset 40000   # -> outputs/lp_dinov2_vitb14_n40000/
 # 3. FT and LP-FT grids, seed 0 (GPU)
 python -m rft.sweep configs/dinov2_vitb14.yaml --method ft   --all --train_subset 40000
 python -m rft.sweep configs/dinov2_vitb14.yaml --method lpft --all --train_subset 40000
-# 4. pick the lr on id_val, then extra seeds for the selected lr
+# 4. pick each method's lr on seed-0 id_val, then extra seeds at that method's own lr
 python -m rft.analysis --outputs outputs --out analysis               # see analysis/selected.csv
+python -m rft.sweep configs/dinov2_vitb14.yaml --method ft   --lr 3e-5 --seeds 1 2 --all --train_subset 40000
 python -m rft.sweep configs/dinov2_vitb14.yaml --method lpft --lr 1e-5 --seeds 1 2 --all --train_subset 40000
-# 5. WiSE-FT: theta0 = pretrained + LP head, theta1 = an LP-FT run's best.pt (once per LP-FT seed)
+# 5. WiSE-FT: theta0 = pretrained + LP head, theta1 = an LP-FT run's best.pt (once per LP-FT seed).
+#    theta1 must have been initialised from that same head (hash check; --allow_head_mismatch to override).
+#    After alpha=0 it compares id_val preds with the LP run next to the head and warns below 99% agreement.
 python -m rft.wise --backbone dinov2_vitb14 --lp_head outputs/lp_dinov2_vitb14_n40000/head.pt \
     --ft_ckpt checkpoints/lpft_dinov2_vitb14_lr1e-05_s0_n40000/best.pt --run wise_lpft_s0_n40000
 # 6. analysis: tables + figures
 python -m rft.analysis --outputs outputs --out analysis
 ```
 Single runs: `python -m rft.finetune --config configs/dinov2_vitb14.yaml --method lpft --lr 1e-5 --seed 0 --init_head outputs/lp_dinov2_vitb14/head.pt`.
+`--method` is explicit whenever `--init_head` is given: `lpft` (LP head) or `ft_zs` (zero-shot head, CLIP);
+`ft` always trains a random head. The head's path and content hash go into `run.json` and `best.pt`.
+Rerunning a run name resumes or skips it only if its saved config matches the request (backbone,
+method, lr, weight decay, epochs, effective batch, warmup, clip, seed, subset, init-head hash, LoRA);
+otherwise it stops and names the differing keys. Micro-batch, checkpointing, workers and paths may change.
 Useful flags: `--batch_size` (micro-batch; `--effective_batch` stays 128 via accumulation),
 `--grad_checkpointing`, `--max_hours` (stop cleanly before a session limit), `--lora_rank`
 (fallback only; if used, use it for every method of that backbone), `--keep_epoch_ckpts`.
@@ -71,12 +80,15 @@ use it with `python -m rft.evaluate --head` or as WiSE theta0 via `rft.wise --lp
 - `outputs/<run>/preds_<split>.parquet`, `run.json` (config, per-epoch history, status).
   WiSE writes `outputs/<wise run>/a<alpha>/`.
 - `analysis/`: `runs.csv` (ID acc = id_test, OOD acc = test, worst-region OOD acc excluding "Other"
-  as WILDS does, worst-year, ID-OOD gap, bootstrap 95% CIs), `selected.csv` (lr chosen on mean
-  id_val acc; mean/std over seeds), `wise.csv` (alpha chosen on id_val and on val), and the drift
+  as WILDS does, worst-year, ID-OOD gap, bootstrap 95% CIs), `selected.csv` (lr chosen on seed-0
+  id_val acc, then mean/std over every seed at that lr; WiSE rows are per (theta0 head, theta1 method,
+  theta1 lr) and never averaged across groups: the selected theta1's group is `wise` / `wise_zs`, others are
+  named like `wise[lpft lr=1e-05]`), `wise.csv` (alpha chosen on id_val and on val), and the drift
   tables: `per_year.csv`, `per_region.csv`, `per_class_drop.csv`, `class_region.csv`,
   `worst_region_classes.csv`, `shift_decomposition.csv` (class-mix / region-mix vs appearance shift),
-  `confusion_growth.csv`, `coverage_{region,year,class}.csv`, `method_deltas*.csv`; figures in
-  `analysis/figures/`.
+  `confusion_growth.csv`, `coverage_{region,year,class}.csv`; `method_deltas.csv` (method vs method,
+  overall and per region/class/test year, paired-bootstrap 95% CIs on the same test images),
+  `method_deltas_seeds.csv` (per-seed deltas), `method_deltas_summary.csv`; figures in `analysis/figures/`.
 
 ## Colab (main target)
 1. On the Mac: `git archive --format=zip -o code.zip HEAD`; upload `code.zip` to `MyDrive/cs670/`.
@@ -84,7 +96,8 @@ use it with `python -m rft.evaluate --head` or as WiSE theta0 via `rft.wise --lp
    The data cell copies `MyDrive/cs670-fmow/compact/` to local disk, or, the first time, builds it in
    Colab by streaming the WILDS tarball (no 54 GB file on disk; one pass; reconnects on network
    drops) and saves it to Drive.
-3. Pick `STAGE` in the stage cell and run it. Outputs/checkpoints go straight to `MyDrive/cs670/`,
+3. Pick `STAGE` in the stage cell and run it (the `seeds` stage takes `BEST_LR` as a per-method dict,
+   e.g. `{"ft": 3e-5, "lpft": 1e-5}`, read from `analysis/selected.csv`). Outputs/checkpoints go straight to `MyDrive/cs670/`,
    so rerunning after a disconnect resumes.
 
 ## Kaggle

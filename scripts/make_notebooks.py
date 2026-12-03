@@ -29,11 +29,12 @@ def notebook(cells, accelerator):
 
 STAGES = '''
 # ---- pick ONE stage per run of this cell -------------------------------------------------
-STAGE = "benchmark"   # benchmark | features | lp | ft | lpft | seeds | wise | analysis
+STAGE = "benchmark"   # benchmark | features | lp | ft | lpft | ft_zs | seeds | wise | analysis
 BACKBONE = "dinov2_vitb14"          # dinov2_vitb14 | clip_vitb16
 TRAIN_SUBSET = 40000                # None = full train (76,863); BUDGET.md recommends 40000
 GRID_INDEX = [0, 1, 2]              # which lrs of the config grid to run (ft / lpft stages)
-BEST_LR = None                      # seeds stage: the lr chosen on id_val (see analysis/selected.csv)
+BEST_LR = None                      # seeds stage: per-method lr from analysis/selected.csv,
+                                    #   e.g. {"ft": 3e-5, "lpft": 1e-5} (CLIP may add "ft_zs")
 SEEDS = [1, 2]                      # seeds stage
 WISE_RUN = None                     # wise stage: an LP-FT run name, e.g. "lpft_dinov2_vitb14_lr1e-05_s0_n40000"
 EXTRA = ""                          # extra finetune flags, e.g. "--grad_checkpointing --batch_size 16"
@@ -61,13 +62,15 @@ elif STAGE == "features":  # frozen features for all 5 splits (cached; reruns sk
     sh(f"python -m rft.features --backbone {BACKBONE} --data_dir {DATA} --out {FEAT}/{BACKBONE}")
 elif STAGE == "lp":        # CPU logistic regression on the cached features, C swept on id_val
     sh(f"python -m rft.linear_probe --backbone {BACKBONE} --features_dir {FEAT}/{BACKBONE} {common} {sub}")
-elif STAGE in ("ft", "lpft"):
+elif STAGE in ("ft", "lpft", "ft_zs"):
     idx = " ".join(map(str, GRID_INDEX))
     sh(f"python -m rft.sweep {cfg} --method {STAGE} --index {idx} {sub} %s "
        f"-- {common} --ckpt_dir {CKPT} {hours} {EXTRA}")
-elif STAGE == "seeds":     # extra seeds for the selected lr, FT and LP-FT
-    for method in ("ft", "lpft"):
-        lr = BEST_LR[method] if isinstance(BEST_LR, dict) else BEST_LR
+elif STAGE == "seeds":     # extra seeds at each method's own selected lr
+    if not isinstance(BEST_LR, dict) or not BEST_LR or not set(BEST_LR) <= {"ft", "lpft", "ft_zs"}:
+        raise SystemExit('BEST_LR must be a per-method dict, e.g. {"ft": 3e-5, "lpft": 1e-5}, '
+                         'with each lr taken from analysis/selected.csv')
+    for method, lr in BEST_LR.items():
         sh(f"python -m rft.sweep {cfg} --method {method} --lr {lr} --seeds {' '.join(map(str, SEEDS))} --all "
            f"{sub} %s -- {common} --ckpt_dir {CKPT} {hours} {EXTRA}")
 elif STAGE == "wise":      # theta0 = pretrained + LP head, theta1 = the LP-FT run's best.pt
