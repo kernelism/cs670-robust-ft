@@ -56,7 +56,7 @@ def default_num_workers(device: torch.device) -> int:
     n = os.cpu_count() or 2
     if device.type == "cpu":
         return 0
-    return max(1, min(8, n - 1))
+    return min(8, max(2, n - 1))  # Colab has 2 vCPUs: still use 2 decode workers
 
 
 def atomic_torch_save(obj, path: str | Path) -> None:
