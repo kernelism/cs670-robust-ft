@@ -1,0 +1,225 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DINOv2 FMoW Results</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: single reading column (~720px) with full-width tables/chart; research-note feel, no hero. */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --fg: #18202b; --muted: #5a6575; --line: #dde2ea;
+  --accent: #2456c9; --s-ft: #c2410c; --s-wise: #2456c9; --s-wise2: #0f8a7e; --s-lp: #7b8494;
+  --good: #1d7a43; --warn-bg: #fff4e5; --warn-fg: #8a4b00;
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11151b; --surface: #181d25; --fg: #e6eaf0; --muted: #9aa4b3; --line: #2b3340;
+  --accent: #7aa2ff; --s-ft: #ff8a50; --s-wise: #7aa2ff; --s-wise2: #4fd1c0; --s-lp: #8d96a6;
+  --good: #5fd08f; --warn-bg: #3a2a12; --warn-fg: #ffc77a; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #11151b; --surface: #181d25; --fg: #e6eaf0; --muted: #9aa4b3; --line: #2b3340;
+  --accent: #7aa2ff; --s-ft: #ff8a50; --s-wise: #7aa2ff; --s-wise2: #4fd1c0; --s-lp: #8d96a6;
+  --good: #5fd08f; --warn-bg: #3a2a12; --warn-fg: #ffc77a; color-scheme: dark; }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 15.5px; line-height: 1.6; }
+.wrap { max-width: 760px; margin: 0 auto; padding-block: 40px 72px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 40px; }
+h1, h2 { font-family: var(--f-display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 1.9rem; line-height: 1.2; font-weight: 600; }
+h2 { font-size: 1.25rem; font-weight: 600; }
+p { margin: 0; max-width: 66ch; }
+section { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.meta { font-family: var(--f-mono); font-size: 0.78rem; color: var(--muted); letter-spacing: 0.02em; }
+.lede { color: var(--muted); font-size: 1.05rem; }
+a { color: var(--accent); }
+code, .mono { font-family: var(--f-mono); font-size: 0.86em; }
+code { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.status { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font-family: var(--f-mono); font-size: 0.76rem; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.chip.done { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, var(--line)); }
+.chip.wait { color: var(--warn-fg); background: var(--warn-bg); border-color: transparent; }
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { font-weight: 500; color: var(--muted); font-size: 0.78rem; letter-spacing: 0.03em; text-transform: uppercase; }
+tbody tr:last-child td { border-bottom: 0; }
+tr.best td { font-weight: 600; }
+.sd { color: var(--muted); font-weight: 400; font-size: 0.85em; }
+.note { font-size: 0.85rem; color: var(--muted); }
+ol.findings { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 12px; max-width: 66ch; }
+ol.findings strong { font-weight: 600; }
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 8px 6px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 4px 12px 8px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 18px; height: 0; border-top: 2.5px solid; display: inline-block; }
+.sw.dash { border-top-style: dashed; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.ask { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.ask ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 8px; }
+pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-family: var(--f-mono); font-size: 0.82rem; line-height: 1.5; }
+@media (max-width: 480px) { h1 { font-size: 1.55rem; } th, td { padding: 8px 9px; } }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:12px">
+    <div class="meta">CS670 · Robust fine-tuning beyond CLIP · DINOv2 side · 4 Dec 2026</div>
+    <h1>DINOv2 on FMoW-WILDS: all runs done</h1>
+    <p class="lede">Parthav, here is where the DINOv2 half stands, what it shows, and what we need from the CLIP runs to finish the comparison in our title.</p>
+    <div class="status">
+      <span class="chip done">LP · done</span>
+      <span class="chip done">FT · 3 seeds</span>
+      <span class="chip done">LP-FT · 3 seeds</span>
+      <span class="chip done">WiSE-FT · 3 seeds</span>
+      <span class="chip done">Drift analysis</span>
+      <span class="chip wait">CLIP · waiting on you</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>Setup</h2>
+    <p>
+      DINOv2 ViT-B/14, 224&nbsp;px, official WILDS v1.1 splits, full train set (76,863 images), 5 epochs.
+      Training used an effective batch of 128 and AMP on Kaggle T4s.
+    </p>
+    <p>
+      Learning rates are picked on seed 0 using ID val, then 3 seeds are averaged at that rate.
+      WiSE-FT interpolates from θ0 (the pretrained backbone with the linear-probe head) to θ1 (LP-FT), with α picked on ID val.
+      Nothing is tuned on OOD. Worst region leaves out "Other", which has 4 test images.
+    </p>
+  </section>
+
+  <section>
+    <h2>Headline numbers</h2>
+    <div class="tbl"><table>
+      <thead><tr><th>Method</th><th>lr</th><th>ID test</th><th>OOD test</th><th>Africa</th><th>2017</th></tr></thead>
+      <tbody>
+        <tr><td>Linear probe (frozen)</td><td class="mono">C=0.01</td><td>45.2</td><td>40.0</td><td>24.9</td><td>37.2</td></tr>
+        <tr class="best"><td>FT</td><td class="mono">3e-5</td><td>70.3 <span class="sd">±0.5</span></td><td>64.4 <span class="sd">±0.3</span></td><td>44.5 <span class="sd">±0.8</span></td><td>59.5</td></tr>
+        <tr><td>LP-FT</td><td class="mono">3e-5</td><td>69.0 <span class="sd">±0.3</span></td><td>61.6 <span class="sd">±0.3</span></td><td>41.3 <span class="sd">±0.8</span></td><td>56.9</td></tr>
+        <tr><td>WiSE-FT, α≈0.9</td><td class="mono">3e-5</td><td>69.1 <span class="sd">±0.2</span></td><td>61.7 <span class="sd">±0.2</span></td><td>41.5 <span class="sd">±0.8</span></td><td>57.2</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">Accuracy in %, mean ± std over 3 seeds. Africa is the worst region for every method, and 2017 is the worst year.</p>
+    <p class="note">Learning-rate grids on seed 0, ID val: FT peaks at 3e-5 (70.3 / 71.7 / 69.3 for 1e-5 / 3e-5 / 1e-4). LP-FT also peaks at 3e-5 (63.2 / 67.5 / 69.9 / 69.1 for 3e-6 / 1e-5 / 3e-5 / 1e-4). Both peaks are inside their grids.</p>
+  </section>
+
+  <section>
+    <h2>The WiSE-FT curve</h2>
+    <p>Each point is one α from 0 (linear probe) to 1 (LP-FT), averaged over 3 seeds. The proposal called this curve the clearest evidence for or against transfer.</p>
+    <div class="chart">
+      <svg id="wise" viewBox="0 0 640 400" role="img" aria-label="ID test accuracy against OOD test accuracy for WiSE-FT interpolation curves, FT and the linear probe"></svg>
+      <div class="legend">
+        <span><i class="sw" style="border-color:var(--s-wise)"></i>WiSE-FT, θ1 = LP-FT 3e-5 (selected)</span>
+        <span><i class="sw dash" style="border-color:var(--s-wise2)"></i>WiSE-FT, θ1 = LP-FT 1e-4</span>
+        <span><i class="dot" style="background:var(--s-ft)"></i>FT</span>
+        <span><i class="dot" style="background:var(--s-lp)"></i>Linear probe (α=0)</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What it shows</h2>
+    <ol class="findings">
+      <li><strong>Robust fine-tuning does not help DINOv2 here.</strong> Plain FT beats LP-FT by 2.8 points OOD and 3.2 on Africa, with seed std under 1. WiSE-FT on the selected LP-FT adds 0.1 OOD, and the best α is about 0.9, right next to the fine-tuned end.</li>
+      <li><strong>WiSE only helps a weak endpoint.</strong> With the worse LP-FT run (lr 1e-4), WiSE at α=0.7 gains 2.1 OOD and 1.5 ID, which is the classic bulge. Against a properly tuned LP-FT the bulge disappears.</li>
+      <li><strong>Our best guess at why: the starting point is weak.</strong> Frozen DINOv2 gets 45% ID on satellite images, against 70% after fine-tuning. LP-FT and WiSE are built to protect good pretrained features, and here there is little to protect. CLIP's zero-shot start may behave differently, and your runs test exactly that.</li>
+      <li><strong>Fine-tuning does not close the shift gap.</strong> The ID→OOD gap is 5.2 for LP, 5.9 for FT and 7.4 for LP-FT. FT lifts everything by about 25 points and keeps a gap of the same size.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Where the drift is</h2>
+    <p>Africa makes up 2.1% of the training set but 11.7% of the OOD test set. Africa loses about 35 points under every method, while Europe loses about 2.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>FT, OOD test year</th><th>2013</th><th>2014</th><th>2015</th><th>2016</th><th>2017</th></tr></thead>
+      <tbody>
+        <tr><td>All images</td><td>71.3</td><td>72.4</td><td>69.6</td><td>66.3</td><td>59.5</td></tr>
+        <tr><td>Excluding Africa</td><td>71.7</td><td>73.2</td><td>70.0</td><td>67.6</td><td>65.3</td></tr>
+        <tr><td>Africa share of images</td><td>2.2%</td><td>3.5%</td><td>5.1%</td><td>7.1%</td><td>23.8%</td></tr>
+      </tbody>
+    </table></div>
+    <p>Most of the 2017 dip comes from Africa rather than time.</p>
+    <p>African residential buildings are the biggest single failure.</p>
+    <ul style="margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px;max-width:66ch">
+      <li>They are 955 of Africa's 2,593 OOD test images, but training has only 90 of them.</li>
+      <li>FT gets 22% on them.</li>
+      <li>They are mostly predicted as place of worship, which has 574 African training images.</li>
+    </ul>
+    <p>We reweighted OOD accuracy to match the training mix of classes and regions. About 4 of FT's 6.4-point drop remains after that, so most of the drop is appearance change within the same class and region. The rest is explained by the region mix.</p>
+  </section>
+
+  <section>
+    <h2>What we need from the CLIP runs</h2>
+    <div class="ask">
+      <ul>
+        <li><strong>Same protocol:</strong> official splits, full train set, 5 epochs, effective batch 128. Use the same lr grids: FT {1e-5, 3e-5, 1e-4} and LP-FT {3e-6, 1e-5, 3e-5}. If LP-FT peaks at the edge of the grid, extend it, as we did with 1e-4. Pick lr on seed 0 using ID val, then run 3 seeds.</li>
+        <li><strong>Methods:</strong> LP, FT, LP-FT, and FT from the zero-shot head. Run WiSE-FT twice: with θ0 = zero-shot, and with θ0 = LP. The second one is the apples-to-apples match for our DINOv2 curve.</li>
+        <li><strong>Zero-shot head:</strong> build it on the 512-d projected, L2-normalised image embedding. Fine-tuning for the zero-shot WiSE has to start from that head. Our repo has no text-prompt head builder, so this part is yours.</li>
+        <li><strong>Prediction files</strong> for every run and every split (id_val, id_test, val, test), in this format, so one script analyses both backbones:</li>
+      </ul>
+      <pre>outputs/&lt;run&gt;/preds_&lt;split&gt;.parquet
+  idx     int    WILDS index (row in rgb_metadata.csv)
+  split   str    id_val | id_test | val | test
+  y       int    label 0..61
+  pred    int    argmax
+  logits  float[62]</pre>
+      <p class="note">If you use our pipeline you get this format for free. Set the notebook's <code>BACKBONE = "clip_vitb16"</code> (or <code>--backbone clip_vitb16</code>) and every stage runs the same way. We can share the Kaggle setup that ran all of this.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Code and full tables</h2>
+    <p>The private repo <span class="mono">kernelism/cs670-robust-ft</span> has the pipeline, <code>RESULTS.md</code> and every analysis table and figure under <code>results/</code>. Ask Arjun to add your GitHub account. The per-example predictions (648 MB) are kept out of git and can be shared on request.</p>
+  </section>
+</div>
+
+<script>
+(function () {
+  var A = [0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0];
+  var w1 = { id: [45.2,49.5,52.8,56.1,59.6,62.8,65.4,67.3,68.5,69.1,69.0], ood: [40.0,44.0,47.2,50.4,53.8,56.8,59.0,60.6,61.4,61.8,61.6] };
+  var w2 = { id: [45.2,49.8,53.5,58.2,62.6,65.7,67.4,68.3,68.2,67.5,66.8], ood: [40.0,45.6,49.8,54.3,57.8,60.2,61.2,61.6,61.3,60.6,59.5] };
+  var ft = { id: 70.3, ood: 64.4 };
+  var W = 640, H = 400, L = 56, R = 18, T = 14, B = 48;
+  var x0 = 44, x1 = 74, y0 = 38, y1 = 66;
+  function sx(v) { return L + (v - x0) / (x1 - x0) * (W - L - R); }
+  function sy(v) { return H - B - (v - y0) / (y1 - y0) * (H - T - B); }
+  var ns = "http://www.w3.org/2000/svg", svg = document.getElementById("wise");
+  function el(tag, attrs, text) {
+    var e = document.createElementNS(ns, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    svg.appendChild(e); return e;
+  }
+  for (var gx = 44; gx <= 72; gx += 4) {
+    el("line", { x1: sx(gx), x2: sx(gx), y1: sy(y0), y2: sy(y1), stroke: "var(--line)", "stroke-width": 1 });
+    el("text", { x: sx(gx), y: H - B + 18, "text-anchor": "middle", fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-mono)" }, gx);
+  }
+  for (var gy = 38; gy <= 66; gy += 4) {
+    el("line", { x1: sx(x0), x2: sx(x1), y1: sy(gy), y2: sy(gy), stroke: "var(--line)", "stroke-width": 1 });
+    el("text", { x: L - 8, y: sy(gy) + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-mono)" }, gy);
+  }
+  el("text", { x: (L + W - R) / 2, y: H - 8, "text-anchor": "middle", fill: "var(--muted)", "font-size": 12.5, "font-family": "var(--f-body)" }, "ID test accuracy (%)");
+  el("text", { x: 14, y: (T + H - B) / 2, "text-anchor": "middle", fill: "var(--muted)", "font-size": 12.5, "font-family": "var(--f-body)", transform: "rotate(-90 14 " + ((T + H - B) / 2) + ")" }, "OOD test accuracy (%)");
+  function curve(c, color, dash) {
+    var d = c.id.map(function (v, i) { return (i ? "L" : "M") + sx(v).toFixed(1) + " " + sy(c.ood[i]).toFixed(1); }).join(" ");
+    el("path", { d: d, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-dasharray": dash || "none", "stroke-linejoin": "round" });
+    c.id.forEach(function (v, i) {
+      var c2 = el("circle", { cx: sx(v), cy: sy(c.ood[i]), r: 3.2, fill: color });
+      var t = document.createElementNS(ns, "title"); t.textContent = "α=" + A[i] + ": ID " + v + ", OOD " + c.ood[i]; c2.appendChild(t);
+    });
+  }
+  curve(w2, "var(--s-wise2)", "5 4");
+  curve(w1, "var(--s-wise)");
+  el("circle", { cx: sx(45.2), cy: sy(40.0), r: 6, fill: "var(--s-lp)" });
+  el("text", { x: sx(45.2) + 10, y: sy(40.0) + 4, fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-body)" }, "Linear probe (α=0)");
+  el("circle", { cx: sx(ft.id), cy: sy(ft.ood), r: 6.5, fill: "var(--s-ft)" });
+  el("text", { x: sx(ft.id) - 10, y: sy(ft.ood) - 10, "text-anchor": "end", fill: "var(--fg)", "font-size": 12.5, "font-weight": 600, "font-family": "var(--f-body)" }, "FT 70.3 / 64.4");
+  el("text", { x: sx(69.0) + 8, y: sy(61.6) + 16, "text-anchor": "start", fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-body)" }, "LP-FT (α=1)");
+  el("text", { x: sx(66.8) + 8, y: sy(59.5) + 16, "text-anchor": "start", fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-body)" }, "LP-FT 1e-4");
+})();
+</script>
+</html>
