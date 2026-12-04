@@ -183,3 +183,45 @@ def test_absolute_deadline_stops_cleanly_and_the_run_resumes(contract, tmp_path)
     done = finetune_main(_args(contract, tmp_path, "dl", "--deadline", f"{time.time() + 3600:.0f}"))
     assert done["status"] == "done"
     assert json.loads((tmp_path / "outputs" / "dl" / "run.json").read_text())["stop_reason"] is None
+
+
+def _auto_warmup_args(contract, tmp_path, run, *extra):
+    """_args without --warmup_steps, i.e. warmup_steps=None (auto), as configs/dinov2_vitb14.yaml sets."""
+    a = _args(contract, tmp_path, run, *extra)
+    i = a.index("--warmup_steps")
+    return a[:i] + a[i + 2:]
+
+
+def test_auto_warmup_matches_its_resolved_value_in_a_done_run_json():
+    from rft.finetune import config_mismatch
+    # (76900 // 32) // 4 = 600 steps/epoch x 5 epochs = 3000 total -> auto warmup min(500, 300) = 300
+    saved = dict(backbone="b", epochs=5, effective_batch=128, batch_size=32, warmup_steps=300, n_train=76900)
+    requested = dict(backbone="b", epochs=5, effective_batch=128, batch_size=32, warmup_steps=None)
+    assert config_mismatch(saved, requested, n_train=saved["n_train"]) == []
+    assert config_mismatch(saved, dict(requested, warmup_steps=500), n_train=saved["n_train"]) == ["warmup_steps"]
+
+
+def test_done_run_with_auto_warmup_is_skipped_on_rerun(contract, tmp_path):
+    finetune_main(_auto_warmup_args(contract, tmp_path, "auto", "--epochs", "1"))
+    t = (tmp_path / "ckpt" / "auto" / "final.pt").stat().st_mtime_ns
+    assert isinstance(json.loads((tmp_path / "outputs" / "auto" / "run.json").read_text())["warmup_steps"], int)
+    out = finetune_main(_auto_warmup_args(contract, tmp_path, "auto", "--epochs", "1"))
+    assert out["status"] == "done"
+    assert (tmp_path / "ckpt" / "auto" / "final.pt").stat().st_mtime_ns == t
+
+
+def test_done_run_with_auto_warmup_refuses_a_different_explicit_warmup(contract, tmp_path):
+    finetune_main(_auto_warmup_args(contract, tmp_path, "auto", "--epochs", "1"))
+    resolved = json.loads((tmp_path / "outputs" / "auto" / "run.json").read_text())["warmup_steps"]
+    with pytest.raises(SystemExit, match="warmup_steps"):
+        finetune_main(_auto_warmup_args(contract, tmp_path, "auto", "--epochs", "1",
+                                        "--warmup_steps", str(resolved + 7)))
+
+
+def test_resume_with_auto_warmup_refuses_a_different_explicit_warmup(contract, tmp_path):
+    finetune_main(_auto_warmup_args(contract, tmp_path, "r", "--stop_after_epochs", "1"))
+    resolved = json.loads((tmp_path / "outputs" / "r" / "run.json").read_text())["warmup_steps"]
+    with pytest.raises(SystemExit, match="warmup_steps"):
+        finetune_main(_auto_warmup_args(contract, tmp_path, "r", "--warmup_steps", str(resolved + 7)))
+    out = finetune_main(_auto_warmup_args(contract, tmp_path, "r"))
+    assert out["status"] == "done"

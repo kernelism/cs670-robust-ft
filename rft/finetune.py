@@ -123,16 +123,45 @@ IDENTITY_KEYS = ("backbone", "method", "lr", "weight_decay", "epochs", "effectiv
                  "num_classes")
 
 
-def config_mismatch(saved: dict, requested: dict) -> list[str]:
+def count_steps(n_train: int, batch_size: int, effective_batch: int, epochs: int) -> tuple[int, int]:
+    """(optimizer steps per epoch, total steps); drop_last micro-batches, `accum` of them per step."""
+    accum = effective_batch // batch_size
+    steps_per_epoch = (n_train // batch_size) // accum
+    return steps_per_epoch, steps_per_epoch * epochs
+
+
+def resolve_warmup(warmup_steps, total_steps: int):
+    """None -> min(500, 10% of total steps); an explicit value is kept as is."""
+    return warmup_steps if warmup_steps is not None else min(500, int(0.1 * total_steps))
+
+
+def _resolved_identity(cfg: dict, n_train) -> dict:
+    """cfg's identity keys with train-time defaults resolved as train() does (warmup_steps=None -> its
+    value for n_train), so an auto value matches the resolved one that run.json records."""
+    out = {k: cfg.get(k) for k in IDENTITY_KEYS}
+    need = ("batch_size", "effective_batch", "epochs")
+    if out["warmup_steps"] is None and n_train is not None and all(cfg.get(k) for k in need):
+        _, total = count_steps(int(n_train), *(int(cfg[k]) for k in need))
+        out["warmup_steps"] = resolve_warmup(None, total)
+    return out
+
+
+def config_mismatch(saved: dict, requested: dict, n_train=None) -> list[str]:
+    """Identity keys that differ. With n_train (the training-set size), auto values are resolved first."""
     def norm(v):
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
-    return [k for k in IDENTITY_KEYS if norm(saved.get(k)) != norm(requested.get(k))]
+    s, r = _resolved_identity(saved, n_train), _resolved_identity(requested, n_train)
+    return [k for k in IDENTITY_KEYS if norm(s[k]) != norm(r[k])]
 
 
-def _refuse_if_stale(saved: dict, cfg: dict, what: str, where: Path):
-    diff = config_mismatch(saved, cfg)
+def _refuse_if_stale(saved: dict, cfg: dict, what: str, where: Path, n_train=None):
+    diff = config_mismatch(saved, cfg, n_train)
     if diff:
-        detail = ", ".join(f"{k}: saved={saved.get(k)!r} requested={cfg.get(k)!r}" for k in diff)
+        s, r = _resolved_identity(saved, n_train), _resolved_identity(cfg, n_train)
+
+        def show(raw, res, k):
+            return f"{res[k]!r}" if raw.get(k) == res[k] else f"{raw.get(k)!r} (auto -> {res[k]!r})"
+        detail = ", ".join(f"{k}: saved={show(saved, s, k)} requested={show(cfg, r, k)}" for k in diff)
         raise SystemExit(f"refusing to {what}: {where} was made with a different config ({detail}). "
                          f"Use another --run name or delete it.")
 
@@ -149,7 +178,7 @@ def train(cfg: dict) -> dict:
 
     if (ck_dir / "final.pt").exists() and all((run_dir / f"preds_{s}.parquet").exists() for s in cfg["eval_splits"]):
         saved = json.loads((run_dir / "run.json").read_text()) if (run_dir / "run.json").exists() else {}
-        _refuse_if_stale(saved, cfg, "treat this run as done", run_dir / "run.json")
+        _refuse_if_stale(saved, cfg, "treat this run as done", run_dir / "run.json", n_train=saved.get("n_train"))
         print(f"[{run}] already done; skipping (delete {ck_dir} to retrain)")
         return dict(status="done", run=run)
 
@@ -161,11 +190,10 @@ def train(cfg: dict) -> dict:
     val_ds = FMoWDataset(data_dir, "id_val", build_transform(mean, std, train=False), meta=meta)
     nw = default_num_workers(device) if cfg.get("num_workers") is None else int(cfg["num_workers"])
     eval_bs = cfg.get("eval_batch_size") or 2 * cfg["batch_size"]
-    steps_per_epoch = (len(train_ds) // cfg["batch_size"]) // accum
+    steps_per_epoch, total_steps = count_steps(len(train_ds), cfg["batch_size"], cfg["effective_batch"], cfg["epochs"])
     if steps_per_epoch == 0:
         raise SystemExit("train set smaller than one effective batch")
-    total_steps = steps_per_epoch * cfg["epochs"]
-    warmup = cfg["warmup_steps"] if cfg.get("warmup_steps") is not None else min(500, int(0.1 * total_steps))
+    warmup = resolve_warmup(cfg.get("warmup_steps"), total_steps)
 
     model = setup_model(cfg).to(device)
     params = [p for p in model.parameters() if p.requires_grad]
@@ -177,7 +205,7 @@ def train(cfg: dict) -> dict:
     state = dict(epoch=0, step=0, best_acc=-1.0, best_epoch=None, history=[])
     if (ck_dir / "last.pt").exists():
         ck = torch.load(ck_dir / "last.pt", map_location="cpu", weights_only=False)
-        _refuse_if_stale(ck.get("cfg", {}), cfg, "resume", ck_dir / "last.pt")
+        _refuse_if_stale(ck.get("cfg", {}), cfg, "resume", ck_dir / "last.pt", n_train=len(train_ds))
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         sched.load_state_dict(ck["scheduler"])
