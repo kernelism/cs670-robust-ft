@@ -1,0 +1,11 @@
+{
+  "method": "lp",
+  "backbone": "dinov2_vitb14",
+  "C": 0.01,
+  "train_subset": null,
+  "head_hash": "6b015fac31b8fbaf",
+  "subset_seed": 0,
+  "seed": 0,
+  "feat_norm": false,
+  "n_train": 76863
+}

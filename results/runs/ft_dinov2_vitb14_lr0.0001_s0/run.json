@@ -1,0 +1,88 @@
+{
+  "method": "ft",
+  "lr": 0.0001,
+  "weight_decay": 0.1,
+  "epochs": 5,
+  "effective_batch": 128,
+  "batch_size": 32,
+  "warmup_steps": 300,
+  "grad_clip": 1.0,
+  "seed": 0,
+  "train_subset": null,
+  "subset_seed": 0,
+  "init_head": null,
+  "grad_checkpointing": false,
+  "lora_rank": null,
+  "lora_alpha": null,
+  "num_classes": 62,
+  "eval_splits": [
+    "id_val",
+    "id_test",
+    "val",
+    "test"
+  ],
+  "eval_batch_size": null,
+  "num_workers": null,
+  "max_hours": null,
+  "deadline": 1796381032.0,
+  "stop_after_epochs": null,
+  "keep_epoch_ckpts": false,
+  "keep_last": false,
+  "out_dir": "/kaggle/working/outputs",
+  "ckpt_dir": "/kaggle/working/checkpoints",
+  "data_dir": "/kaggle/working/fmow/compact",
+  "device": "cuda",
+  "log_every": 50,
+  "backbone": "dinov2_vitb14",
+  "run": "ft_dinov2_vitb14_lr0.0001_s0",
+  "init_head_hash": null,
+  "accum_steps": 4,
+  "steps_per_epoch": 600,
+  "total_steps": 3000,
+  "n_train": 76863,
+  "amp": "torch.float16",
+  "trainable_params": 85772606,
+  "status": "done",
+  "stop_reason": null,
+  "epoch": 5,
+  "step": 3000,
+  "best_acc": 0.6932857267264652,
+  "best_epoch": 5,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 2.0552565676222243,
+      "id_val_acc": 0.560829051641557,
+      "seconds": 860.0,
+      "lr_end": 9.698463103929542e-05
+    },
+    {
+      "epoch": 2,
+      "train_loss": 1.3336728846778472,
+      "id_val_acc": 0.6126447792388748,
+      "seconds": 855.9,
+      "lr_end": 7.500000000000001e-05
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.8432039946193496,
+      "id_val_acc": 0.6569711747801097,
+      "seconds": 854.2,
+      "lr_end": 4.131759111665349e-05
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.37189269937885305,
+      "id_val_acc": 0.6819646433858748,
+      "seconds": 852.7,
+      "lr_end": 1.1697777844051105e-05
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.1076154848622779,
+      "id_val_acc": 0.6932857267264652,
+      "seconds": 850.2,
+      "lr_end": 0.0
+    }
+  ]
+}

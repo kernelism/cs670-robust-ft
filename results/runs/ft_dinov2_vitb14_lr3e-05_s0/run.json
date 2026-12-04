@@ -1,0 +1,88 @@
+{
+  "method": "ft",
+  "lr": 3e-05,
+  "weight_decay": 0.1,
+  "epochs": 5,
+  "effective_batch": 128,
+  "batch_size": 32,
+  "warmup_steps": 300,
+  "grad_clip": 1.0,
+  "seed": 0,
+  "train_subset": null,
+  "subset_seed": 0,
+  "init_head": null,
+  "grad_checkpointing": false,
+  "lora_rank": null,
+  "lora_alpha": null,
+  "num_classes": 62,
+  "eval_splits": [
+    "id_val",
+    "id_test",
+    "val",
+    "test"
+  ],
+  "eval_batch_size": null,
+  "num_workers": null,
+  "max_hours": null,
+  "deadline": 1796381032.0,
+  "stop_after_epochs": null,
+  "keep_epoch_ckpts": false,
+  "keep_last": false,
+  "out_dir": "/kaggle/working/outputs",
+  "ckpt_dir": "/kaggle/working/checkpoints",
+  "data_dir": "/kaggle/working/fmow/compact",
+  "device": "cuda",
+  "log_every": 50,
+  "backbone": "dinov2_vitb14",
+  "run": "ft_dinov2_vitb14_lr3e-05_s0",
+  "init_head_hash": null,
+  "accum_steps": 4,
+  "steps_per_epoch": 600,
+  "total_steps": 3000,
+  "n_train": 76863,
+  "amp": "torch.float16",
+  "trainable_params": 85772606,
+  "status": "done",
+  "stop_reason": null,
+  "epoch": 5,
+  "step": 3000,
+  "best_acc": 0.7168858312287729,
+  "best_epoch": 5,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 1.9790277775377034,
+      "id_val_acc": 0.6320647914308107,
+      "seconds": 929.8,
+      "lr_end": 2.9095389311788626e-05
+    },
+    {
+      "epoch": 2,
+      "train_loss": 1.0134619713326296,
+      "id_val_acc": 0.6703823042758861,
+      "seconds": 940.0,
+      "lr_end": 2.25e-05
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.5651724872551859,
+      "id_val_acc": 0.6979883305756336,
+      "seconds": 937.7,
+      "lr_end": 1.2395277334996045e-05
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.23786607964274784,
+      "id_val_acc": 0.710441522250283,
+      "seconds": 937.1,
+      "lr_end": 3.5093333532153316e-06
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.0930153647189339,
+      "id_val_acc": 0.7168858312287729,
+      "seconds": 937.2,
+      "lr_end": 0.0
+    }
+  ]
+}

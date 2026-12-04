@@ -1,0 +1,88 @@
+{
+  "method": "lpft",
+  "lr": 3e-05,
+  "weight_decay": 0.1,
+  "epochs": 5,
+  "effective_batch": 128,
+  "batch_size": 32,
+  "warmup_steps": 300,
+  "grad_clip": 1.0,
+  "seed": 2,
+  "train_subset": null,
+  "subset_seed": 0,
+  "init_head": "/kaggle/working/outputs/lp_dinov2_vitb14/head.pt",
+  "grad_checkpointing": false,
+  "lora_rank": null,
+  "lora_alpha": null,
+  "num_classes": 62,
+  "eval_splits": [
+    "id_val",
+    "id_test",
+    "val",
+    "test"
+  ],
+  "eval_batch_size": null,
+  "num_workers": null,
+  "max_hours": null,
+  "deadline": 1796431439.0,
+  "stop_after_epochs": null,
+  "keep_epoch_ckpts": false,
+  "keep_last": false,
+  "out_dir": "/kaggle/working/outputs",
+  "ckpt_dir": "/kaggle/working/checkpoints",
+  "data_dir": "/kaggle/input/notebooks/minatonamikaze02/cs670-run2/fmow/compact",
+  "device": "cuda",
+  "log_every": 50,
+  "backbone": "dinov2_vitb14",
+  "run": "lpft_dinov2_vitb14_lr3e-05_s2",
+  "init_head_hash": "6b015fac31b8fbaf",
+  "accum_steps": 4,
+  "steps_per_epoch": 600,
+  "total_steps": 3000,
+  "n_train": 76863,
+  "amp": "torch.float16",
+  "trainable_params": 85772606,
+  "status": "done",
+  "stop_reason": null,
+  "epoch": 5,
+  "step": 3000,
+  "best_acc": 0.6996429504484891,
+  "best_epoch": 5,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 1.4778676175698637,
+      "id_val_acc": 0.6338935818165985,
+      "seconds": 1017.9,
+      "lr_end": 2.9095389311788626e-05
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.9366857471441229,
+      "id_val_acc": 0.652878167726204,
+      "seconds": 945.2,
+      "lr_end": 2.25e-05
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.4942835280951112,
+      "id_val_acc": 0.690934424801881,
+      "seconds": 943.9,
+      "lr_end": 1.2395277334996045e-05
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.1844170324302589,
+      "id_val_acc": 0.6918052773665418,
+      "seconds": 941.9,
+      "lr_end": 3.5093333532153316e-06
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.05144448562369992,
+      "id_val_acc": 0.6996429504484891,
+      "seconds": 938.8,
+      "lr_end": 0.0
+    }
+  ]
+}
