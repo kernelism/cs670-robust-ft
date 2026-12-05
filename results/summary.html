@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DINOv2 FMoW Results</title>
+<title>CLIP vs DINOv2 on FMoW-WILDS</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
@@ -7,7 +7,7 @@
 /* Layout: single reading column (~720px) with full-width tables/chart; research-note feel, no hero. */
 :root {
   --bg: #f6f7f9; --surface: #ffffff; --fg: #18202b; --muted: #5a6575; --line: #dde2ea;
-  --accent: #2456c9; --s-ft: #c2410c; --s-wise: #2456c9; --s-wise2: #0f8a7e; --s-lp: #7b8494;
+  --accent: #2456c9; --s-ft: #c2410c; --s-wise: #2456c9; --s-wise2: #0f8a7e; --s-lp: #7b8494; --s-dino: #2456c9; --s-clip: #c2410c;
   --good: #1d7a43; --warn-bg: #fff4e5; --warn-fg: #8a4b00;
   --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
   --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
@@ -15,11 +15,11 @@
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #11151b; --surface: #181d25; --fg: #e6eaf0; --muted: #9aa4b3; --line: #2b3340;
-  --accent: #7aa2ff; --s-ft: #ff8a50; --s-wise: #7aa2ff; --s-wise2: #4fd1c0; --s-lp: #8d96a6;
+  --accent: #7aa2ff; --s-ft: #ff8a50; --s-wise: #7aa2ff; --s-wise2: #4fd1c0; --s-lp: #8d96a6; --s-dino: #7aa2ff; --s-clip: #ff8a50;
   --good: #5fd08f; --warn-bg: #3a2a12; --warn-fg: #ffc77a; color-scheme: dark; } }
 :root[data-theme="dark"] {
   --bg: #11151b; --surface: #181d25; --fg: #e6eaf0; --muted: #9aa4b3; --line: #2b3340;
-  --accent: #7aa2ff; --s-ft: #ff8a50; --s-wise: #7aa2ff; --s-wise2: #4fd1c0; --s-lp: #8d96a6;
+  --accent: #7aa2ff; --s-ft: #ff8a50; --s-wise: #7aa2ff; --s-wise2: #4fd1c0; --s-lp: #8d96a6; --s-dino: #7aa2ff; --s-clip: #ff8a50;
   --good: #5fd08f; --warn-bg: #3a2a12; --warn-fg: #ffc77a; color-scheme: dark; }
 
 body { background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 15.5px; line-height: 1.6; }
@@ -66,18 +66,57 @@ pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid
 
 <div class="wrap">
   <header style="display:flex;flex-direction:column;gap:12px">
-    <div class="meta">CS670 · Robust fine-tuning beyond CLIP · DINOv2 side · 4 Dec 2026</div>
-    <h1>DINOv2 on FMoW-WILDS: all runs done</h1>
-    <p class="lede">Parthav, here is where the DINOv2 half stands, what it shows, and what we need from the CLIP runs to finish the comparison in our title.</p>
+    <div class="meta">CS670 · Robust fine-tuning beyond CLIP · 5 Dec 2026</div>
+    <h1>CLIP vs DINOv2 on FMoW-WILDS: both halves done</h1>
+    <p class="lede">The CLIP and DINOv2 runs are finished and analysed with one script. Robust fine-tuning does not beat plain fine-tuning on either backbone. The rest of this page is the evidence, then the DINOv2 details.</p>
     <div class="status">
-      <span class="chip done">LP · done</span>
-      <span class="chip done">FT · 3 seeds</span>
-      <span class="chip done">LP-FT · 3 seeds</span>
-      <span class="chip done">WiSE-FT · 3 seeds</span>
+      <span class="chip done">CLIP · 3 seeds</span>
+      <span class="chip done">DINOv2 · 3 seeds</span>
+      <span class="chip done">WiSE-FT · both</span>
       <span class="chip done">Drift analysis</span>
-      <span class="chip wait">CLIP · waiting on you</span>
+      <span class="chip">Next: poster + report</span>
     </div>
   </header>
+
+  <section>
+    <h2>CLIP vs DINOv2</h2>
+    <div class="tbl"><table>
+      <thead><tr><th>OOD test accuracy</th><th>CLIP ViT-B/16</th><th>DINOv2 ViT-B/14</th></tr></thead>
+      <tbody>
+        <tr><td>Zero-shot</td><td>23.4</td><td>—</td></tr>
+        <tr><td>Linear probe (frozen)</td><td>43.2</td><td>40.0</td></tr>
+        <tr class="best"><td>FT</td><td>59.5 <span class="sd">±0.2</span></td><td>64.4 <span class="sd">±0.3</span></td></tr>
+        <tr><td>LP-FT</td><td>58.1 <span class="sd">±0.3</span></td><td>61.6 <span class="sd">±0.3</span></td></tr>
+        <tr><td>WiSE-FT (LP start, α on ID val)</td><td>59.3 <span class="sd">α=0.8</span></td><td>61.6 <span class="sd">α=1.0</span></td></tr>
+        <tr><td>Worst region (Africa), FT</td><td>37.5</td><td>44.5</td></tr>
+        <tr><td>ID−OOD gap, FT</td><td>8.0</td><td>5.9</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">Accuracy in %, mean ± std over 3 seeds. Both backbones are scored on the same α grid {0, .2, .4, .5, .6, .8, 1}. CLIP FT starts from the zero-shot text head; from a random head (1 seed) it gets 57.4.</p>
+    <div class="chart">
+      <svg id="wise" viewBox="0 0 640 400" role="img" aria-label="ID test accuracy against OOD test accuracy: WiSE-FT curves and FT points for CLIP and DINOv2"></svg>
+      <div class="legend">
+        <span><i class="sw" style="border-color:var(--s-dino)"></i>DINOv2 WiSE-FT, LP → LP-FT</span>
+        <span><i class="sw" style="border-color:var(--s-clip)"></i>CLIP WiSE-FT, LP → LP-FT</span>
+        <span><i class="sw dash" style="border-color:var(--s-clip)"></i>CLIP WiSE-FT, zero-shot → FT (from α=0.4)</span>
+        <span><i class="dot" style="background:var(--fg)"></i>Large dot: FT</span>
+      </div>
+    </div>
+    <ol class="findings">
+      <li><strong>Same answer on both backbones.</strong> LP-FT is below plain FT by 1.4 points (CLIP) and 2.8 (DINOv2). WiSE-FT gains about 1.2 over LP-FT on CLIP and nothing on DINOv2, and never passes FT. CLIP's best number, 60.7, needs α picked on OOD val.</li>
+      <li><strong>Neither backbone starts strong on satellite images.</strong> Zero-shot CLIP gets 23%, and the frozen probes reach 43% and 40%. LP-FT and WiSE-FT protect pretrained features, and here there is little worth protecting.</li>
+      <li><strong>DINOv2 adapts better.</strong> It is 3 points behind CLIP frozen and 5 ahead after FT, 7 ahead on Africa. The two recipes differ slightly (see below), so treat this gap as indicative.</li>
+      <li><strong>Both models make the same Africa error.</strong> Both frozen probes send about half of Africa's single-unit houses to place of worship. That points to the training labels rather than either backbone: 36% of Africa's training images are places of worship, and only 53 are single-unit houses.</li>
+    </ol>
+    <div class="tbl"><table>
+      <thead><tr><th>Africa single-unit residential, OOD test</th><th>CLIP LP</th><th>DINOv2 LP</th><th>CLIP FT</th><th>DINOv2 FT</th></tr></thead>
+      <tbody>
+        <tr><td>Predicted as place of worship</td><td>53.7%</td><td>52.8%</td><td>43.3%</td><td>37.7%</td></tr>
+        <tr><td>Correct</td><td>11.5%</td><td>5.0%</td><td>10.4%</td><td>21.3%</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">Recipe differences between the halves: CLIP adds random-resized-crop augmentation and L2-normalises features before the head; DINOv2 uses flips only and no normalisation. CLIP FT starts from the text head. The two linear probes use different solvers. Learning rate, schedule, batch, epochs and splits match. Each method comparison within one backbone is unaffected by these differences.</p>
+  </section>
 
   <section>
     <h2>Setup</h2>
@@ -93,7 +132,7 @@ pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid
   </section>
 
   <section>
-    <h2>Headline numbers</h2>
+    <h2>DINOv2 details</h2>
     <div class="tbl"><table>
       <thead><tr><th>Method</th><th>lr</th><th>ID test</th><th>OOD test</th><th>Africa</th><th>2017</th></tr></thead>
       <tbody>
@@ -108,25 +147,9 @@ pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid
   </section>
 
   <section>
-    <h2>The WiSE-FT curve</h2>
-    <p>Each point is one α from 0 (linear probe) to 1 (LP-FT), averaged over 3 seeds. The proposal called this curve the clearest evidence for or against transfer.</p>
-    <div class="chart">
-      <svg id="wise" viewBox="0 0 640 400" role="img" aria-label="ID test accuracy against OOD test accuracy for WiSE-FT interpolation curves, FT and the linear probe"></svg>
-      <div class="legend">
-        <span><i class="sw" style="border-color:var(--s-wise)"></i>WiSE-FT, θ1 = LP-FT 3e-5 (selected)</span>
-        <span><i class="sw dash" style="border-color:var(--s-wise2)"></i>WiSE-FT, θ1 = LP-FT 1e-4</span>
-        <span><i class="dot" style="background:var(--s-ft)"></i>FT</span>
-        <span><i class="dot" style="background:var(--s-lp)"></i>Linear probe (α=0)</span>
-      </div>
-    </div>
-  </section>
-
-  <section>
-    <h2>What it shows</h2>
+    <h2>What the DINOv2 runs add</h2>
     <ol class="findings">
-      <li><strong>Robust fine-tuning does not help DINOv2 here.</strong> Plain FT beats LP-FT by 2.8 points OOD and 3.2 on Africa, with seed std under 1. WiSE-FT on the selected LP-FT adds 0.1 OOD, and the best α is about 0.9, right next to the fine-tuned end.</li>
-      <li><strong>WiSE only helps a weak endpoint.</strong> With the worse LP-FT run (lr 1e-4), WiSE at α=0.7 gains 2.1 OOD and 1.5 ID, which is the classic bulge. Against a properly tuned LP-FT the bulge disappears.</li>
-      <li><strong>Our best guess at why: the starting point is weak.</strong> Frozen DINOv2 gets 45% ID on satellite images, against 70% after fine-tuning. LP-FT and WiSE are built to protect good pretrained features, and here there is little to protect. CLIP's zero-shot start may behave differently, and your runs test exactly that.</li>
+      <li><strong>WiSE only helps a weak endpoint.</strong> With a worse LP-FT run (lr 1e-4, OOD 59.5), WiSE at α=0.7 gains 2.1 OOD and 1.5 ID, the classic bulge. Against the properly tuned LP-FT the bulge disappears.</li>
       <li><strong>Fine-tuning does not close the shift gap.</strong> The ID→OOD gap is 5.2 for LP, 5.9 for FT and 7.4 for LP-FT. FT lifts everything by about 25 points and keeps a gap of the same size.</li>
     </ol>
   </section>
@@ -135,14 +158,15 @@ pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid
     <h2>Where the drift is</h2>
     <p>Africa makes up 2.1% of the training set but 11.7% of the OOD test set. Africa loses about 35 points under every method, while Europe loses about 2.</p>
     <div class="tbl"><table>
-      <thead><tr><th>FT, OOD test year</th><th>2013</th><th>2014</th><th>2015</th><th>2016</th><th>2017</th></tr></thead>
+      <thead><tr><th>DINOv2 FT, OOD year</th><th>2013</th><th>2014</th><th>2015</th><th>2016</th><th>2017</th></tr></thead>
       <tbody>
         <tr><td>All images</td><td>71.3</td><td>72.4</td><td>69.6</td><td>66.3</td><td>59.5</td></tr>
         <tr><td>Excluding Africa</td><td>71.7</td><td>73.2</td><td>70.0</td><td>67.6</td><td>65.3</td></tr>
         <tr><td>Africa share of images</td><td>2.2%</td><td>3.5%</td><td>5.1%</td><td>7.1%</td><td>23.8%</td></tr>
       </tbody>
     </table></div>
-    <p>Most of the 2017 dip comes from Africa rather than time.</p>
+    <p class="note">2013–2015 are OOD val years and 2016–2017 are OOD test years.</p>
+    <p>Most of the 2017 dip comes from Africa rather than time. CLIP shows the same pattern.</p>
     <p>African residential buildings are the biggest single failure.</p>
     <ul style="margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px;max-width:66ch">
       <li>They are 955 of Africa's 2,593 OOD test images, but training has only 90 of them.</li>
@@ -153,36 +177,22 @@ pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid
   </section>
 
   <section>
-    <h2>What we need from the CLIP runs</h2>
-    <div class="ask">
-      <ul>
-        <li><strong>Same protocol:</strong> official splits, full train set, 5 epochs, effective batch 128. Use the same lr grids: FT {1e-5, 3e-5, 1e-4} and LP-FT {3e-6, 1e-5, 3e-5}. If LP-FT peaks at the edge of the grid, extend it, as we did with 1e-4. Pick lr on seed 0 using ID val, then run 3 seeds.</li>
-        <li><strong>Methods:</strong> LP, FT, LP-FT, and FT from the zero-shot head. Run WiSE-FT twice: with θ0 = zero-shot, and with θ0 = LP. The second one is the apples-to-apples match for our DINOv2 curve.</li>
-        <li><strong>Zero-shot head:</strong> build it on the 512-d projected, L2-normalised image embedding. Fine-tuning for the zero-shot WiSE has to start from that head. Our repo has no text-prompt head builder, so this part is yours.</li>
-        <li><strong>Prediction files</strong> for every run and every split (id_val, id_test, val, test), in this format, so one script analyses both backbones:</li>
-      </ul>
-      <pre>outputs/&lt;run&gt;/preds_&lt;split&gt;.parquet
-  idx     int    WILDS index (row in rgb_metadata.csv)
-  split   str    id_val | id_test | val | test
-  y       int    label 0..61
-  pred    int    argmax
-  logits  float[62]</pre>
-      <p class="note">If you use our pipeline you get this format for free. Set the notebook's <code>BACKBONE = "clip_vitb16"</code> (or <code>--backbone clip_vitb16</code>) and every stage runs the same way. We can share the Kaggle setup that ran all of this.</p>
-    </div>
-  </section>
-
-  <section>
-    <h2>Code and full tables</h2>
-    <p>The private repo <span class="mono">kernelism/cs670-robust-ft</span> has the pipeline, <code>RESULTS.md</code> and every analysis table and figure under <code>results/</code>. Ask Arjun to add your GitHub account. The per-example predictions (648 MB) are kept out of git and can be shared on request.</p>
+    <h2>Code, tables and poster figures</h2>
+    <p>The private repo <span class="mono">kernelism/cs670-robust-ft</span> has the pipeline, <code>RESULTS.md</code> and every table. Your CLIP predictions are copied into <code>results/clip/</code> from commit d8fedc9, and they reproduce your <code>per_run.csv</code> exactly for all 51 runs.</p>
+    <p>The cross-backbone tables and three poster figures (PNG and PDF) are in <code>results/cross_backbone/</code>, made by <code>python -m rft.cross_backbone</code>:</p>
+    <ul style="margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px;max-width:66ch">
+      <li>both WiSE curves on one plot</li>
+      <li>accuracy by region, ID vs OOD</li>
+      <li>accuracy by year, Africa vs the rest</li>
+    </ul>
   </section>
 </div>
 
 <script>
 (function () {
-  var A = [0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0];
-  var w1 = { id: [45.2,49.5,52.8,56.1,59.6,62.8,65.4,67.3,68.5,69.1,69.0], ood: [40.0,44.0,47.2,50.4,53.8,56.8,59.0,60.6,61.4,61.8,61.6] };
-  var w2 = { id: [45.2,49.8,53.5,58.2,62.6,65.7,67.4,68.3,68.2,67.5,66.8], ood: [40.0,45.6,49.8,54.3,57.8,60.2,61.2,61.6,61.3,60.6,59.5] };
-  var ft = { id: 70.3, ood: 64.4 };
+  var dino = { a: [0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0], id: [45.2,49.5,52.8,56.1,59.6,62.8,65.4,67.3,68.5,69.1,69.0], ood: [40.0,44.0,47.2,50.4,53.8,56.8,59.0,60.6,61.4,61.8,61.6] };
+  var clip = { a: [0,0.2,0.4,0.5,0.6,0.8,1.0], id: [48.1,55.2,61.0,63.2,64.9,66.7,66.7], ood: [43.2,51.3,56.1,57.7,58.8,59.3,58.1] };
+  var clipzs = { a: [0.4,0.5,0.6,0.8,1.0], id: [55.7,60.9,64.3,67.4,67.5], ood: [52.7,56.8,59.2,60.7,59.5] };
   var W = 640, H = 400, L = 56, R = 18, T = 14, B = 48;
   var x0 = 44, x1 = 74, y0 = 38, y1 = 66;
   function sx(v) { return L + (v - x0) / (x1 - x0) * (W - L - R); }
@@ -204,22 +214,27 @@ pre { margin: 0; overflow-x: auto; background: var(--surface); border: 1px solid
   }
   el("text", { x: (L + W - R) / 2, y: H - 8, "text-anchor": "middle", fill: "var(--muted)", "font-size": 12.5, "font-family": "var(--f-body)" }, "ID test accuracy (%)");
   el("text", { x: 14, y: (T + H - B) / 2, "text-anchor": "middle", fill: "var(--muted)", "font-size": 12.5, "font-family": "var(--f-body)", transform: "rotate(-90 14 " + ((T + H - B) / 2) + ")" }, "OOD test accuracy (%)");
-  function curve(c, color, dash) {
+  function curve(c, color, dash, name) {
     var d = c.id.map(function (v, i) { return (i ? "L" : "M") + sx(v).toFixed(1) + " " + sy(c.ood[i]).toFixed(1); }).join(" ");
-    el("path", { d: d, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-dasharray": dash || "none", "stroke-linejoin": "round" });
+    el("path", { d: d, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-dasharray": dash || "none", "stroke-linejoin": "round", opacity: dash ? 0.75 : 1 });
     c.id.forEach(function (v, i) {
-      var c2 = el("circle", { cx: sx(v), cy: sy(c.ood[i]), r: 3.2, fill: color });
-      var t = document.createElementNS(ns, "title"); t.textContent = "α=" + A[i] + ": ID " + v + ", OOD " + c.ood[i]; c2.appendChild(t);
+      var c2 = el("circle", { cx: sx(v), cy: sy(c.ood[i]), r: dash ? 2.6 : 3.2, fill: color });
+      var t = document.createElementNS(ns, "title"); t.textContent = name + ", α=" + c.a[i] + ": ID " + v + ", OOD " + c.ood[i]; c2.appendChild(t);
     });
   }
-  curve(w2, "var(--s-wise2)", "5 4");
-  curve(w1, "var(--s-wise)");
-  el("circle", { cx: sx(45.2), cy: sy(40.0), r: 6, fill: "var(--s-lp)" });
-  el("text", { x: sx(45.2) + 10, y: sy(40.0) + 4, fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-body)" }, "Linear probe (α=0)");
-  el("circle", { cx: sx(ft.id), cy: sy(ft.ood), r: 6.5, fill: "var(--s-ft)" });
-  el("text", { x: sx(ft.id) - 10, y: sy(ft.ood) - 10, "text-anchor": "end", fill: "var(--fg)", "font-size": 12.5, "font-weight": 600, "font-family": "var(--f-body)" }, "FT 70.3 / 64.4");
-  el("text", { x: sx(69.0) + 8, y: sy(61.6) + 16, "text-anchor": "start", fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-body)" }, "LP-FT (α=1)");
-  el("text", { x: sx(66.8) + 8, y: sy(59.5) + 16, "text-anchor": "start", fill: "var(--muted)", "font-size": 12, "font-family": "var(--f-body)" }, "LP-FT 1e-4");
+  function label(x, y, text, anchor, bold) {
+    el("text", { x: x, y: y, "text-anchor": anchor || "start", fill: bold ? "var(--fg)" : "var(--muted)", "font-size": 12, "font-weight": bold ? 600 : 400, "font-family": "var(--f-body)" }, text);
+  }
+  curve(clipzs, "var(--s-clip)", "5 4", "CLIP zero-shot → FT");
+  curve(clip, "var(--s-clip)", null, "CLIP LP → LP-FT");
+  curve(dino, "var(--s-dino)", null, "DINOv2 LP → LP-FT");
+  label(sx(45.2) + 8, sy(40.0) + 4, "DINOv2 LP");
+  label(sx(48.1) - 8, sy(43.2) - 6, "CLIP LP", "end");
+  el("circle", { cx: sx(70.3), cy: sy(64.4), r: 6.5, fill: "var(--s-dino)" });
+  label(sx(70.3) - 10, sy(64.4) - 8, "DINOv2 FT 64.4", "end", true);
+  el("circle", { cx: sx(67.5), cy: sy(59.5), r: 6.5, fill: "var(--s-clip)" });
+  label(sx(67.5) + 4, sy(59.5) + 22, "CLIP FT 59.5", "start", true);
+  label(sx(69.0) + 8, sy(61.6) + 4, "LP-FT");
 })();
 </script>
 </html>

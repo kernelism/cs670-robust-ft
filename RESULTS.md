@@ -1,6 +1,6 @@
 # DINOv2 ViT-B/14 on FMoW-WILDS: results and drift analysis
 
-Status 2026-12-04: **all DINOv2 runs are done.**
+Status 2026-12-05: **all DINOv2 runs are done. The CLIP half (Parthav) is done too, and the cross-backbone comparison is below.**
 
 Where the runs came from (Kaggle T4 x2, kernels cs670-run2..5):
 - run2: lr grids, seed 0
@@ -49,6 +49,40 @@ The chosen α is 0.9 on id_val for seeds 0 and 2, 1.0 for seed 1, and 0.9 on OOD
 Side result: with the weaker LP-FT run (lr 1e-4, OOD 59.5), WiSE at α=0.7 adds +2.1 OOD and +1.5 ID.
 WiSE helps a poor endpoint and does nothing for a well-tuned one.
 
+## CLIP vs DINOv2 (the "beyond CLIP" question)
+
+The CLIP ViT-B/16 half is Parthav's (repo Asphar0057/cs670-robust-finetuning-fmow, commit d8fedc9). His predictions and tables are copied to `results/clip/`, and the cross-backbone tables and figures are in `results/cross_backbone/`.
+
+OOD test accuracy (%), mean of 3 seeds unless noted:
+
+| Method | CLIP ViT-B/16 | DINOv2 ViT-B/14 |
+|---|---|---|
+| Zero-shot | 23.4 | — |
+| LP | 43.2 | 40.0 |
+| FT | 59.5 (zero-shot head) / 57.4 (random head, 1 seed) | 64.4 (random head) |
+| LP-FT | 58.1 | 61.6 |
+| WiSE-FT, LP start, α on id_val (α grid {0,.2,.4,.5,.6,.8,1}) | 59.3 (α=0.8) | 61.6 (α=1.0) |
+| WiSE-FT, zero-shot start, α on OOD val | 60.7 (α=0.8) | — |
+| Worst region (Africa), FT | 37.5 | 44.5 |
+| ID−OOD gap, FT | 8.0 | 5.9 |
+
+- **The answer is the same on both backbones: robust fine-tuning does not beat plain FT here.**
+  - LP-FT is below FT by 1.4 points (CLIP) and 2.8 points (DINOv2).
+  - WiSE-FT recovers about 1.2 points over LP-FT on CLIP and nothing on DINOv2, and never passes FT.
+  - CLIP's best number (60.7) chooses α on OOD val, so it is not a clean headline.
+- **Why: neither backbone starts strong on satellite images.**
+  - Zero-shot CLIP gets 21–23%, and the frozen linear probes are 43% (CLIP) and 40% (DINOv2).
+  - LP-FT and WiSE-FT assume pretrained features that are worth protecting. That holds for CLIP on natural-image shifts, which is the setting of the original papers, but not for either model on FMoW.
+- **DINOv2 adapts better.** It is 3 points behind CLIP frozen and 5 points ahead after FT (7 on Africa), with a smaller ID−OOD gap. This comparison is confounded by recipe differences (see caveats).
+- **The same Africa failure appears on both backbones.** Both frozen probes send about half of Africa's single-unit residential OOD images to place of worship.
+
+| OOD test | CLIP LP | DINOv2 LP | CLIP FT | DINOv2 FT |
+|---|---|---|---|---|
+| Africa single-unit residential → place of worship | 53.7% | 52.8% | 43.3% | 37.7% |
+| Africa single-unit residential accuracy | 11.5% | 5.0% | 10.4% | 21.3% |
+
+Two backbones trained very differently make the same error at the same rate. That points to the training labels, not the backbone: 36% of Africa's training images are place of worship, and only 53 are single-unit residential. It is not purely a regional prior, though: DINOv2's probe also sends 31% of non-African single-unit residential images to place of worship.
+
 ## Findings about the methods
 
 1. **Robust fine-tuning does not help DINOv2 here.**
@@ -57,7 +91,7 @@ WiSE helps a poor endpoint and does nothing for a well-tuned one.
 2. **Likely reason: the starting point is weak.**
    - Frozen DINOv2 features give 45% ID / 40% OOD on FMoW, against 70/64 after fine-tuning.
    - LP-FT and WiSE-FT are built to protect good pretrained features from being distorted. Here the features are not good for satellite imagery, so there is little to protect, and interpolating toward them costs accuracy.
-   - The proposal expected the methods to help CLIP. Whether they do, on the same data and protocol, is the CLIP half of the comparison.
+   - The proposal expected the methods to help CLIP. On FMoW they don't help CLIP either (see the CLIP vs DINOv2 section).
 3. **Fine-tuning does not close the shift gap.**
    - The ID→OOD gap is 5.2 (LP), 5.9 (FT) and 7.4 (LP-FT/WiSE).
    - FT lifts everything by about 25 points but keeps a gap of the same size.
@@ -133,4 +167,12 @@ We reweight OOD accuracy to the training class mix and/or the training region mi
 - Small cells are noisy, e.g. Africa × airport has 58 OOD images. Treat class × region numbers as indicative and quote the bootstrap CIs from the CSVs.
 - The JPEG re-encoding to 224 px q95 differs from the official files by about 1.9/255 mean absolute difference. It is applied to all methods alike.
 - The LP-FT paper's FMoW numbers are not comparable: they use a different split and a ResNet-50. Compare to WiSE-FT Table 6 (CLIP on WILDS-FMoW) instead.
-- The "beyond CLIP" comparison needs Parthav's CLIP runs in the same prediction format.
+- **CLIP vs DINOv2 recipe differences.** Each method comparison within a backbone is clean. The comparison across backbones is not, because of these differences:
+  - **FT head start:** CLIP FT starts from the zero-shot text head. DINOv2 has no text head and starts from a random one; CLIP's random-head FT is 1 seed.
+  - **Augmentation:** CLIP uses RandomResizedCrop(0.5–1) plus flip; DINOv2 uses flip only.
+  - **Feature normalisation:** CLIP L2-normalises features before the head; DINOv2 does not.
+  - **Linear probe:** CLIP uses L-BFGS with a wd grid on L2-normalised features; DINOv2 uses sklearn with a C grid on standardised features. Both are tuned on id_val.
+  - **Learning rate:** CLIP's lr was fixed at 3e-5. DINOv2's lr was swept, but 3e-5 won for both FT and LP-FT, so the reported runs use the same recipe.
+  - **Checkpoint:** DINOv2 keeps the best epoch on id_val, which was epoch 5 in every run, the same as CLIP's last-epoch rule.
+  - **Smaller differences:** fp16 vs bf16, micro-batch 32 vs 16 (both at effective batch 128), and our JPEG re-encoding.
+  - A DINOv2 FT run with CLIP's augmentation and normalisation would remove most of the confound. We decided not to run it.

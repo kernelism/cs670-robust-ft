@@ -1,0 +1,8 @@
+backbone,method,n_seeds,n_sur_africa,n_sur_elsewhere,sur_acc_africa,sur_acc_africa_std,sur_acc_elsewhere,sur_acc_elsewhere_std,sur_to_pow_africa,sur_to_pow_africa_std,sur_to_pow_elsewhere,sur_to_pow_elsewhere_std
+DINOv2 ViT-B/14,LP,1,680,301,5.0,,26.9103,,52.7941,,30.5648,
+DINOv2 ViT-B/14,FT,3,680,301,21.2745,2.449,52.8239,2.1786,37.7451,1.9136,13.8427,0.5075
+DINOv2 ViT-B/14,LP-FT,3,680,301,16.6176,1.2565,45.1827,1.4481,36.7157,1.5861,18.0509,1.57
+CLIP ViT-B/16,LP,1,680,301,11.4706,,32.2259,,53.6765,,32.8904,
+CLIP ViT-B/16,FT,3,680,301,10.3922,2.4179,41.7497,2.8255,43.3333,1.0329,16.9435,3.9867
+CLIP ViT-B/16,FT random head,1,680,301,5.4412,,40.1993,,54.8529,,27.907,
+CLIP ViT-B/16,LP-FT,3,680,301,11.5196,2.1429,40.753,1.5345,44.951,1.8269,15.6146,2.9529
