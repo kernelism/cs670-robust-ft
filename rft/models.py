@@ -48,6 +48,12 @@ def model_norm_stats(name: str):
     return tuple(cfg["mean"]), tuple(cfg["std"])
 
 
+# TASK-2 STUB, REPLACED BY TASK 1's backbone_spec AT MERGE (keep Task 1's version, delete this one).
+def backbone_spec(name: str) -> dict:
+    mean, std = model_norm_stats(name)
+    return dict(input_size=224, mean=mean, std=std, family="timm", has_text_tower=False)
+
+
 class Classifier(nn.Module):
     def __init__(self, backbone: nn.Module, num_classes: int, backbone_name: str, feat_norm: bool = False):
         super().__init__()

@@ -1,0 +1,33 @@
+# Fine-tuning config for skyclip_vitl14: SkyCLIP ViT-L/14 (CLIP-L/14 continued on SkyScript).
+# Matched recipe for every new backbone (docs/superpowers/specs/2026-12-15-satellite-backbones-design.md),
+# = Parthav's CLIP ViT-B/16 recipe (cs670-robust-finetuning-fmow, clip_fmow/clip_fmow.py + run_full.sh):
+#   AdamW lr 3e-5, wd 0.1, 300 warmup steps then cosine, effective batch 128, 5 epochs, grad clip 1.0,
+#   AMP (bf16 where native, else fp16 + GradScaler), last epoch kept, RandomResizedCrop(scale 0.5-1, bicubic)
+#   + hflip, features L2-normalised before the head. One lr (no sweep: equal budget across backbones), seed 0.
+# LP (python -m rft.linear_probe --config <this>): Parthav's L-BFGS probe on L2-normalised features, 300 iters,
+#   zero init, mean CE + wd*||W||^2, wd in {0, 1e-7, 1e-6, 1e-5, 1e-4} picked on id_val. It is the LP-FT init
+#   and the WiSE theta0 head. Input size and normalisation come from rft.models.backbone_spec.
+backbone: skyclip_vitl14
+lr: 3.0e-5
+epochs: 5
+effective_batch: 128
+batch_size: 16          # micro-batch; PLACEHOLDER: Kaggle Session 0 (T4, AMP) measures memory and decides
+grad_checkpointing: false   # Session 0 decides (fall back to micro 16 + checkpointing on OOM)
+weight_decay: 0.1
+grad_clip: 1.0
+warmup_steps: 300
+aug: rrc
+feat_norm: true
+keep: last
+loss_weights: none          # region_class only for the Africa-fix run (pass --loss_weights region_class)
+seed: 0
+subset_seed: 0
+lora_rank: null
+lp_solver: lbfgs
+wise_alphas: [0, 0.2, 0.4, 0.5, 0.6, 0.8, 1]
+lp_head: "{out_dir}/lp_{backbone}{subset_tag}/head.pt"
+zs_head: "{out_dir}/zeroshot_{backbone}/head.pt"   # rft.zeroshot head (feat_norm=True), init for ft_zs
+grids:
+  ft:   {lr: [3.0e-5]}
+  lpft: {lr: [3.0e-5]}
+  ft_zs: {lr: [3.0e-5]}   # FT from the zero-shot head (original WiSE-FT setting)

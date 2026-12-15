@@ -1,4 +1,4 @@
-"""Linear probe: multinomial L2 logistic regression (sklearn L-BFGS) on cached frozen features.
+"""Linear probe: multinomial L2 logistic regression on cached frozen features (sklearn by default).
 
 C is swept on id_val (coarse decades, then the half-decade neighbours of the best).
 Features are standardised for the solver; the scaler is folded back into the head so the
@@ -6,6 +6,12 @@ saved weight/bias act on raw pooled features and load straight into `Classifier.
 
   python -m rft.linear_probe --backbone dinov2_vitb14 [--train_subset 20000]
 writes outputs/<run>/{head.pt, lp_sweep.json, run.json, preds_<split>.parquet} for all 5 splits.
+
+--solver lbfgs (the matched recipe for the new backbones; also `lp_solver: lbfgs` in --config):
+Parthav's CLIP linear probe (clip_fmow.train_linear_head). Torch L-BFGS (lr 1, history 20, strong-Wolfe
+line search, one step of up to 300 iterations) on L2-normalised features, full batch, zero-initialised
+weight and bias, loss = mean cross-entropy + wd * ||W||^2 (bias unpenalised), wd in {0, 1e-7, 1e-6, 1e-5,
+1e-4} picked on id_val accuracy (ties -> the earlier wd in the grid). The head is saved with feat_norm=True.
 """
 from __future__ import annotations
 
@@ -25,9 +31,12 @@ from .data import SPLITS, stratified_subset
 from .evaluate import write_preds
 from .features import load_features
 from .models import head_hash, save_head
-from .utils import resolve_data_dir, write_json
+from .utils import get_device, load_yaml, resolve_data_dir, write_json
 
 DEFAULT_CS = [1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0]
+LBFGS_WDS = [0.0, 1e-7, 1e-6, 1e-5, 1e-4]   # Parthav's grid
+LBFGS_ITERS = 300
+SOLVERS = ("sklearn", "lbfgs")
 
 
 def head_logits(X, W, b):
@@ -90,6 +99,50 @@ def fit_linear_probe(Xtr, ytr, Xval, yval, num_classes, Cs=None, max_iter=1000, 
                 weight=W, bias=b)
 
 
+def fit_linear_probe_lbfgs(Xtr, ytr, Xval, yval, num_classes, wds=None, max_iter=LBFGS_ITERS, device=None,
+                           verbose=False):
+    """Parthav's L-BFGS probe on L2-normalised features (see the module docstring). Returns the head acting
+    on L2-normalised features (save it with feat_norm=True)."""
+    import torch
+    import torch.nn.functional as F
+
+    wds = [float(w) for w in (LBFGS_WDS if wds is None else wds)]
+    device = torch.device(device) if device is not None else torch.device("cpu")
+    Ztr = torch.from_numpy(_l2norm(Xtr)).to(device)
+    Zval = torch.from_numpy(_l2norm(Xval)).to(device)
+    ttr = torch.as_tensor(np.asarray(ytr), dtype=torch.long, device=device)
+    tval = torch.as_tensor(np.asarray(yval), dtype=torch.long, device=device)
+    results, best = [], None
+    for wd in wds:
+        t = time.time()
+        W = torch.zeros(num_classes, Ztr.shape[1], device=device, requires_grad=True)
+        b = torch.zeros(num_classes, device=device, requires_grad=True)
+        opt = torch.optim.LBFGS([W, b], lr=1.0, max_iter=int(max_iter), history_size=20,
+                                line_search_fn="strong_wolfe")
+
+        def closure():
+            opt.zero_grad()
+            loss = F.cross_entropy(Ztr @ W.T + b, ttr) + wd * (W ** 2).sum()
+            loss.backward()
+            return loss
+
+        opt.step(closure)
+        with torch.no_grad():
+            loss = float(F.cross_entropy(Ztr @ W.T + b, ttr) + wd * (W ** 2).sum())
+            acc = float(((Zval @ W.T + b).argmax(1) == tval).float().mean())
+            tr_acc = float(((Ztr @ W.T + b).argmax(1) == ttr).float().mean())
+        r = dict(wd=wd, val_acc=acc, train_acc=tr_acc, loss=loss, n_iter=int(opt.state[W].get("n_iter", 0)),
+                 seconds=round(time.time() - t, 1))
+        if verbose:
+            print(f"  LP wd={wd:g} id_val acc={acc:.4f} train acc={tr_acc:.4f} iters={r['n_iter']} "
+                  f"({r['seconds']}s)", flush=True)
+        results.append(r)
+        if best is None or acc > best[0]:   # strictly better replaces: ties keep the earlier wd
+            best = (acc, wd, W.detach().cpu().numpy().copy(), b.detach().cpu().numpy().copy())
+    _, wd, Wb, bb = best
+    return dict(best_wd=wd, sweep=results, weight=Wb.astype(np.float32), bias=bb.astype(np.float32))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backbone", required=True)
@@ -104,7 +157,16 @@ def main(argv=None):
     ap.add_argument("--max_iter", type=int, default=1000)
     ap.add_argument("--feat_norm", action="store_true", help="L2-normalise features first (zero-shot style heads)")
     ap.add_argument("--num_classes", type=int)
+    ap.add_argument("--config", help="finetune YAML; its lp_solver (if any) is the default --solver")
+    ap.add_argument("--solver", choices=SOLVERS, help="sklearn (default) or lbfgs (Parthav's; implies --feat_norm)")
+    ap.add_argument("--wds", type=float, nargs="+", default=LBFGS_WDS, help="lbfgs: weight-decay grid")
+    ap.add_argument("--lbfgs_iters", type=int, default=LBFGS_ITERS)
+    ap.add_argument("--device", help="lbfgs: torch device (default cuda > mps > cpu)")
     a = ap.parse_args(argv)
+    solver = a.solver or load_yaml(a.config).get("lp_solver") or "sklearn"
+    if solver not in SOLVERS:
+        raise SystemExit(f"unknown lp_solver {solver!r}; expected one of {SOLVERS}")
+    feat_norm = True if solver == "lbfgs" else a.feat_norm
 
     fdir = Path(a.features_dir or f"features/{a.backbone}")
     num_classes = a.num_classes
@@ -119,22 +181,32 @@ def main(argv=None):
         mask = np.isin(itr, keep)
         Xtr, itr, ytr = Xtr[mask], itr[mask], ytr[mask]
     Xv, _, yv = load_features(fdir, "id_val")
-    print(f"LP {a.backbone}: train {Xtr.shape}, id_val {Xv.shape}, classes {num_classes}", flush=True)
-    res = fit_linear_probe(Xtr, ytr, Xv, yv, num_classes, a.Cs, a.max_iter, feat_norm=a.feat_norm,
-                           refine=not a.no_refine, verbose=True)
-    print(f"best C={res['best_C']:.3g}", flush=True)
-    save_head(run_dir / "head.pt", res["weight"], res["bias"], backbone=a.backbone, feat_norm=a.feat_norm,
-              extra=dict(C=res["best_C"]))
+    print(f"LP {a.backbone} ({solver}): train {Xtr.shape}, id_val {Xv.shape}, classes {num_classes}", flush=True)
+    if solver == "lbfgs":
+        device = get_device(a.device)
+        res = fit_linear_probe_lbfgs(Xtr, ytr, Xv, yv, num_classes, a.wds, a.lbfgs_iters, device=device,
+                                     verbose=True)
+        print(f"best wd={res['best_wd']:g}", flush=True)
+        reg = dict(C=None, wd=res["best_wd"], wds=[float(w) for w in a.wds], lbfgs_iters=a.lbfgs_iters)
+        extra = dict(solver="lbfgs", wd=res["best_wd"])
+    else:
+        res = fit_linear_probe(Xtr, ytr, Xv, yv, num_classes, a.Cs, a.max_iter, feat_norm=feat_norm,
+                               refine=not a.no_refine, verbose=True)
+        print(f"best C={res['best_C']:.3g}", flush=True)
+        reg = dict(C=res["best_C"])
+        extra = dict(C=res["best_C"], solver="sklearn")
+    save_head(run_dir / "head.pt", res["weight"], res["bias"], backbone=a.backbone, feat_norm=feat_norm,
+              extra=extra)
     write_json(res["sweep"], run_dir / "lp_sweep.json")
     for split in SPLITS:
         X, idx, y = load_features(fdir, split)
-        X = _l2norm(X) if a.feat_norm else X
+        X = _l2norm(X) if feat_norm else X
         logits = head_logits(X, res["weight"], res["bias"])
         write_preds(run_dir, split, idx, y, logits)
         print(f"  {split}: acc={(logits.argmax(1) == y).mean():.4f} (n={len(y)})", flush=True)
-    write_json(dict(method="lp", backbone=a.backbone, C=res["best_C"], train_subset=a.train_subset,
+    write_json(dict(method="lp", backbone=a.backbone, solver=solver, **reg, train_subset=a.train_subset,
                     head_hash=head_hash(run_dir / "head.pt"),
-                    subset_seed=a.subset_seed, seed=0, feat_norm=a.feat_norm, n_train=int(len(ytr))),
+                    subset_seed=a.subset_seed, seed=0, feat_norm=feat_norm, n_train=int(len(ytr))),
                run_dir / "run.json")
     return run_dir
 

@@ -18,7 +18,7 @@ import torch
 from tqdm import tqdm
 
 from .data import EVAL_SPLITS, FMoWDataset, build_transform, load_metadata, make_loader
-from .models import build_classifier, head_hash, load_head, model_norm_stats
+from .models import backbone_spec, build_classifier, head_hash, load_head
 from .utils import autocast, default_num_workers, get_device, resolve_data_dir, write_json
 
 
@@ -81,8 +81,8 @@ def predict(model, data_dir, run_dir, splits, transform, device, batch_size=128,
 
 
 def eval_transform(backbone: str):
-    mean, std = model_norm_stats(backbone)
-    return build_transform(mean, std, train=False)
+    spec = backbone_spec(backbone)
+    return build_transform(spec["mean"], spec["std"], train=False, input_size=spec["input_size"])
 
 
 def load_model_weights(model, ckpt_path):

@@ -10,7 +10,18 @@ selects the checkpoint (best.pt); final.pt is the last epoch. last.pt holds the 
 state and is rewritten (atomically) every epoch, so rerunning the same command resumes.
 --deadline (absolute unix time) and --max_hours (from this session's start) stop the run cleanly before
 an epoch that would end after them; run.json then says status=incomplete with the stop_reason.
-After training, best.pt is evaluated on --eval_splits -> outputs/<run>/preds_<split>.parquet.
+After training, best.pt (keep=best) or final.pt (keep=last) is evaluated on --eval_splits ->
+outputs/<run>/preds_<split>.parquet.
+
+Recipe switches (config keys / flags; the defaults are the old DINOv2/CLIP-B recipe):
+  aug: flip|rrc          train aug (rft.data.build_transform); input size and norm come from backbone_spec
+  feat_norm: bool        L2-normalise features before the head (ft, lpft and ft_zs alike); an --init_head
+                         must then have been fit with feat_norm (refused otherwise)
+  keep: best|last        best: id_val-best epoch (best.pt); last: the final epoch (final.pt; no best.pt written)
+  loss_weights: none|region_class
+                         per-example CE weight = inverse train frequency of its (region, class) cell, scaled to
+                         mean 1 over training examples and capped at 10 (region_class_weights)
+All four, like warmup_steps (an explicit value is used as given), are part of the run identity.
 """
 from __future__ import annotations
 
@@ -24,9 +35,9 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .data import EVAL_SPLITS, FMoWDataset, build_transform, load_metadata, make_loader, stratified_subset
+from .data import AUGS, EVAL_SPLITS, FMoWDataset, build_transform, load_metadata, make_loader, stratified_subset
 from .evaluate import predict, predict_logits
-from .models import apply_lora, build_classifier, head_hash, load_head, merged_state_dict, model_norm_stats
+from .models import apply_lora, backbone_spec, build_classifier, head_hash, load_head, merged_state_dict
 from .utils import (amp_dtype, atomic_torch_save, autocast, default_num_workers, get_device, load_yaml,
                     resolve_data_dir, seed_everything, write_json)
 
@@ -43,6 +54,10 @@ DEFAULTS = dict(
     train_subset=None,
     subset_seed=0,          # fixed across methods/seeds so every run sees the same subset
     init_head=None,
+    aug="flip",             # flip (old recipe) | rrc (RandomResizedCrop scale 0.5-1 + flip, matched recipe)
+    feat_norm=False,        # L2-normalise features before the head
+    keep="best",            # best (id_val-selected epoch) | last (final epoch)
+    loss_weights="none",    # none | region_class
     grad_checkpointing=False,
     lora_rank=None,
     lora_alpha=None,
@@ -88,11 +103,51 @@ def deadline_reached(now: float, deadline: float | None, history: list) -> bool:
     return now + 1.1 * per_epoch > deadline
 
 
+KEEPS = ("best", "last")
+LOSS_WEIGHTS = ("none", "region_class")
+LOSS_WEIGHT_CLIP = 10.0
+# Recipe keys added for the matched recipe. A run.json / last.pt written before they existed ran with
+# these values, so a missing key compares equal to its default.
+RECIPE_DEFAULTS = dict(aug="flip", feat_norm=False, keep="best", loss_weights="none")
+
+
+def region_class_weights(train_meta, clip: float = LOSS_WEIGHT_CLIP):
+    """Per-example loss weights: 1 / (train count of the example's (region, class) cell), scaled so the
+    mean over training examples is 1 with every weight capped at `clip` (the scale s solves
+    mean(min(s / count, clip)) = 1, so the cap holds exactly after normalising).
+    Returns (pd.Series of weights indexed by idx, in train_meta's order; info dict)."""
+    import pandas as pd
+
+    df = train_meta[["idx", "region", "y"]].reset_index(drop=True)
+    count = df.groupby(["region", "y"])["idx"].transform("count").to_numpy(np.float64)
+    inv = 1.0 / count
+    if clip < 1.0:
+        raise ValueError("clip must be >= 1 (the mean weight)")
+
+    def mean_w(scale):
+        return np.minimum(scale * inv, clip).mean()
+
+    lo, hi = 1.0 / inv.mean(), clip / inv.min()   # mean_w(lo) <= 1 <= mean_w(hi) = clip
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if mean_w(mid) < 1.0 else (lo, mid)
+    w = np.minimum(hi * inv, clip)
+    w = np.minimum(w / w.mean(), clip)
+    cells = (df.assign(count=count.astype(int), weight=w).groupby(["region", "y"], as_index=False)
+             .agg(count=("count", "first"), weight=("weight", "first")))
+    info = dict(min=float(w.min()), max=float(w.max()), mean=float(w.mean()), clip=float(clip),
+                n_cells=int(len(cells)), n_clipped_cells=int((cells.weight >= clip - 1e-9).sum()),
+                frac_examples_clipped=float((w >= clip - 1e-9).mean()), cells=cells)
+    return pd.Series(w, index=df.idx.to_numpy(), name="weight"), info
+
+
 def setup_model(cfg: dict):
-    """Pretrained backbone + head. LP-FT: head from the LP head file. FT: random head (seeded)."""
+    """Pretrained backbone + head. LP-FT: head from the LP head file. FT: random head (seeded).
+    feat_norm=True normalises features before the head; a loaded head file's own feat_norm then applies."""
     torch.manual_seed(int(cfg.get("seed", 0)))
     model = build_classifier(cfg["backbone"], int(cfg.get("num_classes", 62)),
-                             grad_checkpointing=bool(cfg.get("grad_checkpointing", False)))
+                             grad_checkpointing=bool(cfg.get("grad_checkpointing", False)),
+                             feat_norm=bool(cfg.get("feat_norm", False)))
     if cfg.get("init_head"):
         load_head(model, cfg["init_head"])
     if cfg.get("lora_rank"):
@@ -106,6 +161,8 @@ def default_run_name(cfg):
         name += f"_n{cfg['train_subset']}"
     if cfg.get("lora_rank"):
         name += f"_lora{cfg['lora_rank']}"
+    if cfg.get("loss_weights") == "region_class":
+        name += "_rwrc"
     return name
 
 
@@ -113,6 +170,8 @@ def _weights_obj(model, cfg, epoch, extra=None):
     return dict(model=merged_state_dict(model), backbone=cfg["backbone"], num_classes=cfg["num_classes"],
                 feat_norm=model.feat_norm, epoch=epoch, method=cfg["method"], lr=cfg["lr"], seed=cfg["seed"],
                 train_subset=cfg.get("train_subset"), lora_rank=cfg.get("lora_rank"),
+                aug=cfg.get("aug", "flip"), keep=cfg.get("keep", "best"),
+                loss_weights=cfg.get("loss_weights", "none"),
                 init_head=cfg.get("init_head"), init_head_hash=cfg.get("init_head_hash"), **(extra or {}))
 
 
@@ -120,7 +179,7 @@ def _weights_obj(model, cfg, epoch, extra=None):
 # batch_size, grad_checkpointing, num_workers, paths and max_hours may change between sessions).
 IDENTITY_KEYS = ("backbone", "method", "lr", "weight_decay", "epochs", "effective_batch", "warmup_steps",
                  "grad_clip", "seed", "train_subset", "subset_seed", "init_head_hash", "lora_rank", "lora_alpha",
-                 "num_classes")
+                 "num_classes", "aug", "feat_norm", "keep", "loss_weights")
 
 
 def count_steps(n_train: int, batch_size: int, effective_batch: int, epochs: int) -> tuple[int, int]:
@@ -139,6 +198,9 @@ def _resolved_identity(cfg: dict, n_train) -> dict:
     """cfg's identity keys with train-time defaults resolved as train() does (warmup_steps=None -> its
     value for n_train), so an auto value matches the resolved one that run.json records."""
     out = {k: cfg.get(k) for k in IDENTITY_KEYS}
+    for k, default in RECIPE_DEFAULTS.items():
+        out[k] = default if out[k] is None else out[k]
+    out["feat_norm"] = bool(out["feat_norm"])
     need = ("batch_size", "effective_batch", "epochs")
     if out["warmup_steps"] is None and n_train is not None and all(cfg.get(k) for k in need):
         _, total = count_steps(int(n_train), *(int(cfg[k]) for k in need))
@@ -185,9 +247,26 @@ def train(cfg: dict) -> dict:
     meta = load_metadata(data_dir)
     train_meta = meta[meta.split == "train"]
     keep = stratified_subset(train_meta, cfg["train_subset"], cfg["subset_seed"]) if cfg.get("train_subset") else None
-    mean, std = model_norm_stats(cfg["backbone"])
-    train_ds = FMoWDataset(data_dir, "train", build_transform(mean, std, train=True), indices=keep, meta=meta)
-    val_ds = FMoWDataset(data_dir, "id_val", build_transform(mean, std, train=False), meta=meta)
+    spec = backbone_spec(cfg["backbone"])
+    mean, std, input_size = spec["mean"], spec["std"], int(spec["input_size"])
+    aug = cfg.get("aug", "flip")
+    eval_tf = build_transform(mean, std, train=False, input_size=input_size)
+    train_ds = FMoWDataset(data_dir, "train", build_transform(mean, std, train=True, input_size=input_size, aug=aug),
+                           indices=keep, meta=meta)
+    val_ds = FMoWDataset(data_dir, "id_val", eval_tf, meta=meta)
+    keep_rule = cfg.get("keep", "best")
+    lw_info, lw_table = {}, None
+    if cfg.get("loss_weights", "none") == "region_class":
+        w, wi = region_class_weights(train_ds.meta)
+        lw_table = torch.zeros(int(train_ds.meta.idx.max()) + 1, dtype=torch.float32)
+        lw_table[torch.tensor(w.index.to_numpy(), dtype=torch.long)] = torch.tensor(w.to_numpy(), dtype=torch.float32)
+        lw_info = dict(loss_weight_min=wi["min"], loss_weight_max=wi["max"], loss_weight_clip=wi["clip"],
+                       loss_weight_n_cells=wi["n_cells"], loss_weight_n_clipped_cells=wi["n_clipped_cells"],
+                       loss_weight_frac_examples_clipped=wi["frac_examples_clipped"])
+        run_dir.mkdir(parents=True, exist_ok=True)
+        wi["cells"].to_csv(run_dir / "loss_weights.csv", index=False)
+        print(f"[{run}] loss weights region_class: {wi['n_cells']} cells, min {wi['min']:.3g} max {wi['max']:.3g} "
+              f"({wi['n_clipped_cells']} cells capped at {wi['clip']:g})", flush=True)
     nw = default_num_workers(device) if cfg.get("num_workers") is None else int(cfg["num_workers"])
     eval_bs = cfg.get("eval_batch_size") or 2 * cfg["batch_size"]
     steps_per_epoch, total_steps = count_steps(len(train_ds), cfg["batch_size"], cfg["effective_batch"], cfg["epochs"])
@@ -215,9 +294,12 @@ def train(cfg: dict) -> dict:
 
     info = dict(cfg, run=run, accum_steps=accum, steps_per_epoch=steps_per_epoch, total_steps=total_steps,
                 warmup_steps=warmup, n_train=len(train_ds), device=str(device), amp=str(dt),
-                trainable_params=sum(p.numel() for p in params))
+                trainable_params=sum(p.numel() for p in params), input_size=input_size, norm_mean=list(mean),
+                norm_std=list(std), model_feat_norm=bool(model.feat_norm),
+                eval_ckpt="final.pt" if keep_rule == "last" else "best.pt", **lw_info)
     print(f"[{run}] device={device} amp={dt} n_train={len(train_ds)} micro={cfg['batch_size']} x accum={accum} "
-          f"steps/epoch={steps_per_epoch} total={total_steps} warmup={warmup}", flush=True)
+          f"steps/epoch={steps_per_epoch} total={total_steps} warmup={warmup} aug={aug} input={input_size} "
+          f"feat_norm={model.feat_norm} keep={keep_rule} loss_weights={cfg.get('loss_weights', 'none')}", flush=True)
 
     t_session = time.time()
     limits = []
@@ -246,12 +328,16 @@ def train(cfg: dict) -> dict:
         model.train()
         opt.zero_grad(set_to_none=True)
         run_loss, n_seen = 0.0, 0
-        for i, (x, y, _) in enumerate(loader):
+        for i, (x, y, idx) in enumerate(loader):
             if i >= steps_per_epoch * accum:
                 break
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             with autocast(device):
-                loss = F.cross_entropy(model(x), y)
+                if lw_table is None:
+                    loss = F.cross_entropy(model(x), y)
+                else:   # mean over the micro-batch of w_i * CE_i (weights have mean 1 over the train set)
+                    w_i = lw_table[idx].to(device, non_blocking=True)
+                    loss = (w_i * F.cross_entropy(model(x), y, reduction="none")).mean()
             scaler.scale(loss / accum).backward()
             run_loss += loss.item() * len(y)
             n_seen += len(y)
@@ -279,7 +365,8 @@ def train(cfg: dict) -> dict:
               f"id_val {acc:.4f} ({secs / 60:.1f} min)", flush=True)
         if acc > state["best_acc"]:
             state["best_acc"], state["best_epoch"] = acc, epoch
-            atomic_torch_save(_weights_obj(model, cfg, epoch, dict(id_val_acc=acc)), ck_dir / "best.pt")
+            if keep_rule == "best":   # keep=last writes no best.pt, so nothing downstream can pick it up
+                atomic_torch_save(_weights_obj(model, cfg, epoch, dict(id_val_acc=acc)), ck_dir / "best.pt")
         if cfg.get("keep_epoch_ckpts"):
             atomic_torch_save(_weights_obj(model, cfg, epoch, dict(id_val_acc=acc)), ck_dir / f"epoch{epoch:03d}.pt")
         atomic_torch_save(dict(model=model.state_dict(), optimizer=opt.state_dict(), scheduler=sched.state_dict(),
@@ -288,14 +375,17 @@ def train(cfg: dict) -> dict:
         write_json(dict(info, status="running", **state), run_dir / "run.json")
 
     if status == "done" and state["epoch"] >= cfg["epochs"]:
-        atomic_torch_save(_weights_obj(model, cfg, state["epoch"]), ck_dir / "final.pt")
-        best = torch.load(ck_dir / "best.pt", map_location="cpu", weights_only=False)
+        last_acc = state["history"][-1]["id_val_acc"] if state["history"] else None
+        atomic_torch_save(_weights_obj(model, cfg, state["epoch"], dict(id_val_acc=last_acc)), ck_dir / "final.pt")
+        eval_name, eval_epoch = ("final.pt", state["epoch"]) if keep_rule == "last" else ("best.pt", state["best_epoch"])
+        ev = torch.load(ck_dir / eval_name, map_location="cpu", weights_only=False)
         eval_model = build_classifier(cfg["backbone"], cfg["num_classes"], pretrained=False)
-        eval_model.load_state_dict(best["model"])
-        eval_model.feat_norm = best["feat_norm"]
-        print(f"[{run}] evaluating best.pt (epoch {state['best_epoch']}) on {cfg['eval_splits']}", flush=True)
-        predict(eval_model, data_dir, run_dir, cfg["eval_splits"], build_transform(mean, std, train=False),
-                device, eval_bs, nw, meta=meta)
+        eval_model.load_state_dict(ev["model"])
+        eval_model.feat_norm = ev["feat_norm"]
+        info.update(eval_ckpt=eval_name, eval_epoch=eval_epoch)
+        print(f"[{run}] evaluating {eval_name} (epoch {eval_epoch}, keep={keep_rule}) on {cfg['eval_splits']}",
+              flush=True)
+        predict(eval_model, data_dir, run_dir, cfg["eval_splits"], eval_tf, device, eval_bs, nw, meta=meta)
         if not cfg.get("keep_last") and (ck_dir / "last.pt").exists():
             (ck_dir / "last.pt").unlink()
     else:
@@ -312,6 +402,12 @@ def build_parser():
     ap.add_argument("--method", choices=["ft", "lpft", "ft_zs"],
                     help="ft: random head; lpft: --init_head is an LP head; ft_zs: --init_head is a zero-shot head")
     ap.add_argument("--init_head")
+    ap.add_argument("--aug", choices=list(AUGS), help="flip (default) | rrc (RandomResizedCrop 0.5-1 + flip)")
+    ap.add_argument("--feat_norm", action=argparse.BooleanOptionalAction, default=None,
+                    help="L2-normalise features before the head")
+    ap.add_argument("--keep", choices=list(KEEPS), help="best (id_val-selected epoch, default) | last (final epoch)")
+    ap.add_argument("--loss_weights", choices=list(LOSS_WEIGHTS),
+                    help="none (default) | region_class (inverse (region, class) frequency, capped at 10x)")
     ap.add_argument("--lr", type=float)
     ap.add_argument("--weight_decay", type=float)
     ap.add_argument("--epochs", type=int)
@@ -362,6 +458,16 @@ def resolve_cfg(argv=None) -> dict:
         raise SystemExit(f"--method {cfg['method']} needs --init_head <head.pt>")
     for k in ("lr", "weight_decay"):
         cfg[k] = float(cfg[k])
+    for k, allowed in (("aug", AUGS), ("keep", KEEPS), ("loss_weights", LOSS_WEIGHTS)):
+        if cfg[k] not in allowed:
+            raise SystemExit(f"{k}: {cfg[k]!r} is not one of {allowed}")
+    if not isinstance(cfg["feat_norm"], bool):
+        raise SystemExit(f"feat_norm must be true or false, got {cfg['feat_norm']!r}")
+    if cfg["feat_norm"] and cfg.get("init_head"):
+        head = torch.load(cfg["init_head"], map_location="cpu", weights_only=False)
+        if not head.get("feat_norm", False):
+            raise SystemExit(f"feat_norm is on but --init_head {cfg['init_head']} was fit without feat_norm; refit it "
+                             f"on L2-normalised features (python -m rft.linear_probe --solver lbfgs)")
     cfg["init_head_hash"] = head_hash(cfg["init_head"]) if cfg.get("init_head") else None
     return cfg
 

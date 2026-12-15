@@ -90,3 +90,127 @@ def test_features_subset_defaults_to_its_own_directory(contract, tmp_path, monke
                    "--num_workers", "0", "--subset", "8", "--splits", "id_val"])
     assert (tmp_path / "features" / "test_vit_sub8" / "id_val.npy").exists()
     assert not (tmp_path / "features" / "test_vit").exists()  # the full-data cache path is never touched
+
+
+# ---- backbone_spec in feature extraction ----------------------------------------------------------
+class _ShapeRecorder(torch.nn.Module):
+    """Stands in for a backbone with a 256 px input (Satlas): records the input size it was fed."""
+
+    def __init__(self):
+        super().__init__()
+        self.backbone_name = "fake256"
+        self.seen = set()
+        self.backbone = self._forward
+
+    def _forward(self, x):
+        self.seen.add(tuple(x.shape[1:]))
+        return x.mean(dim=(2, 3))
+
+
+def test_feature_extraction_uses_the_backbone_spec_input_size(contract, tmp_path, monkeypatch):
+    import rft.evaluate as ev
+
+    monkeypatch.setattr(ev, "backbone_spec", lambda name: dict(
+        input_size=256, mean=(0.0, 0.0, 0.0), std=(1.0, 1.0, 1.0), family="satlas", has_text_tower=False))
+    m = _ShapeRecorder()
+    extract_split_features(m, contract, "id_val", tmp_path, torch.device("cpu"), batch_size=8, num_workers=0)
+    assert m.seen == {(3, 256, 256)}
+
+
+# ---- L-BFGS linear probe (Parthav's definition) ---------------------------------------------------
+from rft.linear_probe import LBFGS_WDS, _l2norm, fit_linear_probe_lbfgs  # noqa: E402
+
+
+def test_lbfgs_wd_grid_is_parthavs():
+    assert LBFGS_WDS == [0.0, 1e-7, 1e-6, 1e-5, 1e-4]
+
+
+def test_lbfgs_lp_separates_a_separable_problem_and_picks_a_wd_on_val():
+    X, y = _blobs(n=400, d=16, k=4, shift=6.0)
+    Xv = X[:200] + np.random.default_rng(2).normal(0, 0.05, (200, 16)).astype(np.float32)
+    yv = y[:200]
+    res = fit_linear_probe_lbfgs(X, y, Xv, yv, num_classes=4)
+    assert res["best_wd"] in LBFGS_WDS
+    assert [r["wd"] for r in res["sweep"]] == LBFGS_WDS
+    best = next(r for r in res["sweep"] if r["wd"] == res["best_wd"])
+    assert best["val_acc"] >= 0.99 and best["train_acc"] >= 0.99
+    # ties go to the first wd in grid order (Parthav: strictly better replaces)
+    top = max(r["val_acc"] for r in res["sweep"])
+    assert res["best_wd"] == next(r["wd"] for r in res["sweep"] if r["val_acc"] == top)
+    logits = head_logits(_l2norm(Xv), res["weight"], res["bias"])
+    assert (logits.argmax(1) == yv).mean() == best["val_acc"]
+
+
+def test_lbfgs_lp_minimises_mean_ce_plus_wd_w_squared_with_unpenalised_bias():
+    """Stationarity of loss = mean CE(l2norm(X) W^T + b) + wd * ||W||^2: the bias gradient is the CE
+    gradient alone (bias unpenalised); the W gradient includes 2 * wd * W."""
+    X, y = _blobs(n=300, d=8, k=3, shift=1.0)
+    wd = 1e-2
+    res = fit_linear_probe_lbfgs(X, y, X, y, num_classes=3, wds=[wd], max_iter=300)
+    W = torch.tensor(res["weight"], requires_grad=True)
+    b = torch.tensor(res["bias"], requires_grad=True)
+    Z = torch.from_numpy(_l2norm(X))
+    ce = torch.nn.functional.cross_entropy(Z @ W.T + b, torch.from_numpy(y).long())
+    gW, gb = torch.autograd.grad(ce, (W, b))
+    assert torch.allclose(gW + 2 * wd * W.detach(), torch.zeros_like(gW), atol=1e-4)
+    assert torch.allclose(gb, torch.zeros_like(gb), atol=1e-4)
+    assert float(W.detach().abs().max()) > 1e-3  # actually moved off the zero init
+
+
+def test_lbfgs_head_logits_match_the_classifier_with_feat_norm(tmp_path):
+    torch.manual_seed(0)
+    m = build_classifier("test_vit", num_classes=4, pretrained=True).eval()
+    x = torch.randn(32, 3, 224, 224)
+    y = np.arange(32) % 4
+    with torch.no_grad():
+        F_ = m.backbone(x).numpy()
+    res = fit_linear_probe_lbfgs(F_, y, F_, y, num_classes=4)
+    load_head(m, save_head(tmp_path / "h.pt", res["weight"], res["bias"], backbone="test_vit", feat_norm=True))
+    assert m.feat_norm is True
+    with torch.no_grad():
+        out = m(x).numpy()
+    assert np.allclose(out, head_logits(_l2norm(F_), res["weight"], res["bias"]), atol=1e-4)
+
+
+def _lp_cli(contract, tmp_path, *extra):
+    from rft.features import main as features_main
+    from rft.linear_probe import main as lp_main
+
+    fdir = tmp_path / "f"
+    if not (fdir / "test.npy").exists():
+        features_main(["--backbone", "test_vit", "--data_dir", str(contract), "--out", str(fdir),
+                       "--num_classes", "4", "--device", "cpu", "--num_workers", "0"])
+    return lp_main(["--backbone", "test_vit", "--features_dir", str(fdir), "--out_dir", str(tmp_path / "o"),
+                    "--num_classes", "4", *extra])
+
+
+def test_lp_cli_lbfgs_writes_a_feat_norm_head_and_records_the_solver(contract, tmp_path):
+    import json
+
+    run_dir = _lp_cli(contract, tmp_path, "--solver", "lbfgs", "--device", "cpu")
+    head = torch.load(run_dir / "head.pt", weights_only=False)
+    assert head["feat_norm"] is True and head["extra"]["solver"] == "lbfgs"
+    info = json.loads((run_dir / "run.json").read_text())
+    assert info["solver"] == "lbfgs" and info["feat_norm"] is True and info["wd"] in LBFGS_WDS
+    assert info["lbfgs_iters"] == 300 and info["C"] is None
+    assert [r["wd"] for r in json.loads((run_dir / "lp_sweep.json").read_text())] == LBFGS_WDS
+    for s in ("train", "id_val", "id_test", "val", "test"):
+        assert (run_dir / f"preds_{s}.parquet").exists()
+
+
+def test_lp_cli_reads_the_solver_from_a_config(contract, tmp_path):
+    import json
+
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("backbone: test_vit\nlp_solver: lbfgs\n")
+    run_dir = _lp_cli(contract, tmp_path, "--config", str(cfg), "--device", "cpu")
+    assert json.loads((run_dir / "run.json").read_text())["solver"] == "lbfgs"
+
+
+def test_lp_cli_default_solver_is_still_sklearn(contract, tmp_path):
+    import json
+
+    run_dir = _lp_cli(contract, tmp_path, "--Cs", "1.0", "--no_refine")
+    info = json.loads((run_dir / "run.json").read_text())
+    assert info["solver"] == "sklearn" and info["feat_norm"] is False and info["C"] == 1.0
+    assert torch.load(run_dir / "head.pt", weights_only=False)["feat_norm"] is False

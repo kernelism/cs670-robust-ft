@@ -38,7 +38,8 @@ def expand(config_path, method, seeds=(0,), lrs=None, train_subset=None, out_dir
     for lr in lrs:
         for seed in seeds:
             run_cfg = dict(method=method, backbone=cfg["backbone"], lr=float(lr), seed=int(seed),
-                           train_subset=train_subset, lora_rank=cfg.get("lora_rank"))
+                           train_subset=train_subset, lora_rank=cfg.get("lora_rank"),
+                           loss_weights=cfg.get("loss_weights"))
             run = default_run_name(run_cfg)
             argv = ["--config", str(config_path), "--method", method, "--lr", f"{float(lr):g}",
                     "--seed", str(seed), "--run", run]
