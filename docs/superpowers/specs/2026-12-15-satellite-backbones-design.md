@@ -99,7 +99,7 @@ both CLIPs. Recompute the budget table; drop from the bottom of the priority lis
   id_test, 10% of train held out as id_val), test on AID, UC Merced, PatternNet, WHU-RS19 restricted to classes
   that map one-to-one onto an NWPU class (hand-built mapping committed as a CSV; argmax over all 45 NWPU classes).
   Methods LP, FT, LP-FT, WiSE. Metrics: per-target accuracy, mean, worst target.
-- Africa fix: FT on the backbone with the best P1 OOD accuracy, loss weighted by inverse train frequency of
+- Africa fix (P2): FT on the backbone with the best P1 OOD accuracy, loss weighted by inverse train frequency of
   (region, class) cells (clipped at 10x, normalised to mean 1). Compare Africa accuracy, Africa residential →
   place-of-worship rate, OOD avg, worst region against that backbone's plain FT.
 
