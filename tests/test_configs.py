@@ -9,8 +9,8 @@ from rft.utils import load_yaml
 ROOT = Path(__file__).resolve().parents[1]
 OLD = ("dinov2_vitb14", "clip_vitb16")
 NEW = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "clip_vitl14",
-       "skyclip_vitl14")
-CLIPS = ("clip_vitl14", "skyclip_vitl14")
+       "skyclip_vitl14", "remoteclip_vitl14")
+CLIPS = ("clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14")
 
 
 def test_shipped_configs_have_equal_ft_and_lpft_grids_and_load():

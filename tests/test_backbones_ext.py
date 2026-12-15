@@ -9,7 +9,7 @@ from rft.models import BACKBONES, backbone_spec, build_classifier, create_backbo
 CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
 CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
 NEW_KEYS = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m",
-            "clip_vitl14", "skyclip_vitl14")
+            "clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14")
 
 
 # ----------------------------------------------------------------------------- backbone_spec
@@ -24,6 +24,7 @@ NEW_KEYS = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi
          (2178 / 3000, 2179 / 3000, 2248 / 3000), "prithvi", False),
         ("clip_vitl14", 224, CLIP_MEAN, CLIP_STD, "timm", True),
         ("skyclip_vitl14", 224, CLIP_MEAN, CLIP_STD, "open_clip", True),
+        ("remoteclip_vitl14", 224, CLIP_MEAN, CLIP_STD, "open_clip", True),
     ],
 )
 def test_backbone_spec_new_keys(key, size, mean, std, family, text):
@@ -171,6 +172,60 @@ def test_clean_open_clip_state_dict_strips_ddp_prefix_and_loads_exactly(tmp_path
     assert report["missing"] == [] and report["unexpected"] == []
     with pytest.raises(RuntimeError):
         load_exact(fresh, {k: v for k, v in list(sd.items())[1:]}, what="tiny clip")
+
+
+def test_open_clip_registry_names_activation_and_weights():
+    from rft.backbones_ext import OPEN_CLIP_WEIGHTS
+
+    # both continued from OpenAI CLIP-L/14 with open_clip's openai loader, which builds QuickGELU
+    for key, weights in (("skyclip_vitl14", "skyclip"), ("remoteclip_vitl14", "remoteclip")):
+        assert BACKBONES[key]["open_clip_name"] == "ViT-L-14-quickgelu"
+        assert BACKBONES[key]["weights"] == weights and weights in OPEN_CLIP_WEIGHTS
+
+
+def test_remoteclip_vitl14_architecture_is_768d_projection_with_quickgelu():
+    from open_clip.transformer import QuickGELU
+
+    bb = create_backbone("remoteclip_vitl14", pretrained=False)
+    assert bb.num_features == 768
+    assert all(isinstance(b.mlp.gelu, QuickGELU) for b in bb.visual.transformer.resblocks)
+    assert len(bb.visual.transformer.resblocks) == 24 and bb.visual.image_size == (224, 224)
+
+
+def _tiny_clip(seed):
+    import open_clip
+
+    from rft.backbones_ext import TINY_CLIP_CFG, _fixed_init
+
+    return _fixed_init(seed, lambda: open_clip.CLIP(**TINY_CLIP_CFG))
+
+
+def test_remoteclip_weights_load_exactly_through_the_registry(tmp_path, monkeypatch):
+    """No download: open_clip.create_model returns a tiny CLIP, the 'checkpoint' is a plain state dict file like
+    RemoteCLIP-ViT-L-14.pt; the backbone must carry exactly those weights and report its source."""
+    import open_clip
+
+    import rft.backbones_ext as ext
+
+    src = _tiny_clip(7)
+    ckpt = tmp_path / "RemoteCLIP-ViT-L-14.pt"
+    torch.save(src.state_dict(), ckpt)
+    names = []
+    monkeypatch.setattr(open_clip, "create_model", lambda name, pretrained=None: names.append(name) or _tiny_clip(8))
+    monkeypatch.setattr(ext, "remoteclip_state_dict_path", lambda: ckpt)
+    bb = create_backbone("remoteclip_vitl14").eval()
+    assert names == ["ViT-L-14-quickgelu"]
+    assert bb.load_report["missing"] == [] and bb.load_report["unexpected"] == []
+    assert bb.load_report["source"] == f"{ext.REMOTECLIP_REPO}@{ext.REMOTECLIP_REVISION}/{ext.REMOTECLIP_FILE}"
+    for k, v in bb.visual.state_dict().items():
+        assert torch.equal(v, src.visual.state_dict()[k])
+    x = torch.randn(2, 3, 224, 224)
+    with torch.no_grad():
+        assert torch.allclose(bb(x), src.eval().encode_image(x), atol=1e-6)
+    # a checkpoint missing a key must fail loudly
+    torch.save({k: v for k, v in src.state_dict().items() if k != "logit_scale"}, ckpt)
+    with pytest.raises(RuntimeError):
+        create_backbone("remoteclip_vitl14")
 
 
 # ----------------------------------------------------------------------------- satlas

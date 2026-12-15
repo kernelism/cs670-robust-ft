@@ -12,6 +12,7 @@ Satellite round (2026-12-15 spec), every feature the pooled embedding the model 
                    (1024-d), timm Eva at 224 (RoPE, 14x14 grid); chosen on id_val (see _DINOV3_TIMM).
   * clip_vitl14:   projected image embedding (768-d), timm openai QuickGELU image tower; text from open_clip.
   * skyclip_vitl14: projected image embedding (768-d), open_clip ViT-L-14-quickgelu + SkyScript checkpoint.
+  * remoteclip_vitl14: projected image embedding (768-d), open_clip ViT-L-14-quickgelu + RemoteCLIP checkpoint.
   * satlas_swinv2b: global average pool of the last Swin-v2-B stage after the final norm (1024-d), input 256.
   * prithvi_eo2_300m: mean of encoder tokens (CLS excluded) after the final norm (1024-d), RGB into B/G/R bands.
 Non-timm wrappers live in rft.backbones_ext. `backbone_spec(name)` gives input size, norm stats and family.
@@ -65,7 +66,11 @@ BACKBONES = {
         text_tower=dict(open_clip_name="ViT-L-14-quickgelu", pretrained="openai"),
     ),
     # OpenAI weights (and SkyCLIP, trained on from them with open_clip's OpenAI loader) use QuickGELU
-    "skyclip_vitl14": dict(family="open_clip", open_clip_name="ViT-L-14-quickgelu", mean=_CLIP_MEAN, std=_CLIP_STD),
+    "skyclip_vitl14": dict(family="open_clip", open_clip_name="ViT-L-14-quickgelu", weights="skyclip",
+                           mean=_CLIP_MEAN, std=_CLIP_STD),
+    # RemoteCLIP: also continued from OpenAI weights via open_clip's openai loader (QuickGELU); see backbones_ext
+    "remoteclip_vitl14": dict(family="open_clip", open_clip_name="ViT-L-14-quickgelu", weights="remoteclip",
+                              mean=_CLIP_MEAN, std=_CLIP_STD),
     "satlas_swinv2b": dict(family="satlas", input_size=256, mean=(0.0, 0.0, 0.0), std=(1.0, 1.0, 1.0)),
     "prithvi_eo2_300m": dict(family="prithvi", config_name="PRITHVI_300M_CFG"),
     # tiny fixed-seed stand-ins for the non-timm families (tests; never download)

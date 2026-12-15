@@ -37,7 +37,8 @@ from .utils import resolve_data_dir
 
 ROBUST = ("lpft", "wise")
 SUR, POW = "single-unit_residential", "place_of_worship"
-REMOTE_SENSING = frozenset({"dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "skyclip_vitl14"})
+REMOTE_SENSING = frozenset({"dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "skyclip_vitl14",
+                            "remoteclip_vitl14"})
 WEB = frozenset({"dinov3_vitl16_web", "clip_vitl14", "dinov2_vitb14", "clip_vitb16"})
 # Categorical slots 1 and 2 of the validated palette (same as rft.cross_backbone); grey for unknown keys.
 FAMILY_COLOR = {"web": "#257de0", "remote sensing": "#f47230", "other": "#8a8a8a"}

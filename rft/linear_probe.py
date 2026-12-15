@@ -40,7 +40,7 @@ LBFGS_ITERS = 300
 SOLVERS = ("sklearn", "lbfgs")
 # Backbones on the matched recipe: L-BFGS is their default and the only solver allowed.
 LBFGS_ONLY_BACKBONES = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m",
-                        "clip_vitl14", "skyclip_vitl14")
+                        "clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14")
 
 
 def head_logits(X, W, b):

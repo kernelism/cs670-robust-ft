@@ -4,9 +4,11 @@
     .load_report = {'missing': [...], 'unexpected': [...], ...} after a pretrained load (empty lists or it raised).
 
 Families (see models.BACKBONES):
-  * open_clip  SkyCLIP ViT-L/14: OpenCLIP `ViT-L-14-quickgelu` + the SkyScript checkpoint. Feature = the projected
-               image embedding (`encode_image`, 768-d, not normalised). Only the image tower is the backbone; the
-               text tower is loaded separately by rft.zeroshot.
+  * open_clip  SkyCLIP ViT-L/14: OpenCLIP `ViT-L-14-quickgelu` + the SkyScript checkpoint.
+               RemoteCLIP ViT-L/14: OpenCLIP `ViT-L-14-quickgelu` + chendelong/RemoteCLIP `RemoteCLIP-ViT-L-14.pt`.
+               Feature = the projected image embedding (`encode_image`, 768-d, not normalised). Only the image tower
+               is the backbone; the text tower is loaded separately by rft.zeroshot. The spec's `weights` names the
+               checkpoint (OPEN_CLIP_WEIGHTS).
   * satlas     SatlasPretrain Swin-v2-B, NAIP RGB single-image (torchgeo `Swin_V2_B_Weights.NAIP_RGB_SI_SATLAS`, same
                checkpoint URL + hash, built here with torchvision so torchgeo is not needed at run time). Feature =
                global average pool of the last stage after the final norm (1024-d); classifier head dropped.
@@ -151,6 +153,37 @@ def skyclip_state_dict_path() -> Path:
     return slim
 
 
+# RemoteCLIP (Liu et al. 2024): CLIP-L/14 continued on RET-3 + DET-10 + SEG-4 (no fMoW), trained with ITRA, which
+# builds the model with open_clip's pretrained='openai' loader (QuickGELU in open_clip 2.x; ITRA's default tag). Measured
+# 2026-12-15: RSICD test retrieval mean recall 37.1 with QuickGELU vs 34.5 with nn.GELU (OpenAI CLIP-L 18.4); visual
+# tower 2.04% (relative weight norm) from OpenAI's. The file is a plain open_clip state dict (446 keys, fp32).
+REMOTECLIP_REPO = "chendelong/RemoteCLIP"
+REMOTECLIP_REVISION = "bf1d8a3ccf2ddbf7c875705e46373bfe542bce38"
+REMOTECLIP_FILE = "RemoteCLIP-ViT-L-14.pt"
+
+
+def remoteclip_state_dict_path() -> Path:
+    from huggingface_hub import hf_hub_download
+
+    return Path(hf_hub_download(REMOTECLIP_REPO, REMOTECLIP_FILE, revision=REMOTECLIP_REVISION))
+
+
+def _skyclip_weights() -> tuple[dict, str, Path]:
+    path = skyclip_state_dict_path()
+    obj = torch.load(path, map_location="cpu", weights_only=False)
+    return obj["state_dict"], obj.get("source"), path
+
+
+def _remoteclip_weights() -> tuple[dict, str, Path]:
+    path = remoteclip_state_dict_path()
+    sd = clean_open_clip_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    return sd, f"{REMOTECLIP_REPO}@{REMOTECLIP_REVISION}/{REMOTECLIP_FILE}", path
+
+
+# spec["weights"] -> () -> (open_clip state dict, source, local file)
+OPEN_CLIP_WEIGHTS = {"skyclip": _skyclip_weights, "remoteclip": _remoteclip_weights}
+
+
 def create_open_clip_model(spec: dict, pretrained: bool = True):
     """Full open_clip CLIP model (image + text tower) and its load report."""
     import open_clip
@@ -162,10 +195,9 @@ def create_open_clip_model(spec: dict, pretrained: bool = True):
     model = open_clip.create_model(spec["open_clip_name"], pretrained=None)
     if not pretrained:
         return model.eval(), dict(missing=[], unexpected=[], source="random init")
-    path = skyclip_state_dict_path()
-    obj = torch.load(path, map_location="cpu", weights_only=False)
-    report = load_exact(model, obj["state_dict"], what=f"{spec['open_clip_name']} <- {path.name}")
-    report.update(source=obj.get("source"), file=str(path))
+    sd, source, path = OPEN_CLIP_WEIGHTS[spec["weights"]]()
+    report = load_exact(model, sd, what=f"{spec['open_clip_name']} <- {path.name}")
+    report.update(source=source, file=str(path))
     return model.eval(), report
 
 

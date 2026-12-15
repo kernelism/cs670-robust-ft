@@ -228,7 +228,7 @@ def _fake_features(fdir, n=40, d=8, k=4):
 
 
 NEW_KEYS = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "clip_vitl14",
-            "skyclip_vitl14")
+            "skyclip_vitl14", "remoteclip_vitl14")
 
 
 @pytest.mark.parametrize("key", NEW_KEYS)

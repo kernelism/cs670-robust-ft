@@ -32,6 +32,7 @@ BACKBONE_LABELS = {
     "dinov3_vitl16_web": "DINOv3 ViT-L/16 (web)", "dinov3_vitl16_sat": "DINOv3 ViT-L/16 (sat493m)",
     "satlas_swinv2b": "Satlas Swin-v2-B (NAIP)", "prithvi_eo2_300m": "Prithvi-EO-2.0 300M",
     "clip_vitl14": "CLIP ViT-L/14", "skyclip_vitl14": "SkyCLIP ViT-L/14",
+    "remoteclip_vitl14": "RemoteCLIP ViT-L/14",
     "dinov2_vitb14": "DINOv2 ViT-B/14", "clip_vitb16": "CLIP ViT-B/16",
 }
 METHOD_LABELS = {"zeroshot": "Zero-shot", "lp": "LP", "ft": "FT", "ft_zs": "FT (zero-shot head)", "lpft": "LP-FT",
