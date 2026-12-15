@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 import pandas as pd
 import torch
@@ -214,3 +215,55 @@ def test_lp_cli_default_solver_is_still_sklearn(contract, tmp_path):
     info = json.loads((run_dir / "run.json").read_text())
     assert info["solver"] == "sklearn" and info["feat_norm"] is False and info["C"] == 1.0
     assert torch.load(run_dir / "head.pt", weights_only=False)["feat_norm"] is False
+
+
+def _fake_features(fdir, n=40, d=8, k=4):
+    rng = np.random.default_rng(0)
+    centers = rng.normal(0, 3, (k, d))
+    for i, s in enumerate(("train", "id_val", "id_test", "val", "test")):
+        y = np.arange(n) % k
+        np.save(fdir / f"{s}.npy", (centers[y] + rng.normal(0, 1, (n, d))).astype(np.float32))
+        np.save(fdir / f"{s}_idx.npy", np.arange(n, dtype=np.int64) + 1000 * i)
+        np.save(fdir / f"{s}_y.npy", y.astype(np.int64))
+
+
+NEW_KEYS = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "clip_vitl14",
+            "skyclip_vitl14")
+
+
+@pytest.mark.parametrize("key", NEW_KEYS)
+def test_new_backbones_default_to_lbfgs_without_config_or_solver(tmp_path, key):
+    import json
+
+    from rft.linear_probe import main as lp_main
+
+    (tmp_path / "f").mkdir()
+    _fake_features(tmp_path / "f")
+    run_dir = lp_main(["--backbone", key, "--features_dir", str(tmp_path / "f"), "--out_dir", str(tmp_path / "o"),
+                       "--num_classes", "4", "--device", "cpu"])
+    info = json.loads((run_dir / "run.json").read_text())
+    assert info["solver"] == "lbfgs" and info["feat_norm"] is True
+
+
+@pytest.mark.parametrize("key", NEW_KEYS)
+def test_new_backbones_refuse_the_sklearn_solver(tmp_path, key):
+    from rft.linear_probe import main as lp_main
+
+    (tmp_path / "f").mkdir()
+    _fake_features(tmp_path / "f")
+    with pytest.raises(SystemExit, match="lbfgs"):
+        lp_main(["--backbone", key, "--features_dir", str(tmp_path / "f"), "--out_dir", str(tmp_path / "o"),
+                 "--num_classes", "4", "--solver", "sklearn"])
+
+
+def test_old_backbones_still_default_to_sklearn(tmp_path):
+    import json
+
+    from rft.linear_probe import main as lp_main
+
+    (tmp_path / "f").mkdir()
+    _fake_features(tmp_path / "f")
+    for key in ("dinov2_vitb14", "clip_vitb16"):
+        run_dir = lp_main(["--backbone", key, "--features_dir", str(tmp_path / "f"), "--out_dir", str(tmp_path / "o"),
+                           "--num_classes", "4", "--Cs", "1.0", "--no_refine"])
+        assert json.loads((run_dir / "run.json").read_text())["solver"] == "sklearn"

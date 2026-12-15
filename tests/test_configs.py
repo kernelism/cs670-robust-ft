@@ -60,3 +60,15 @@ def test_sweep_names_a_reweighted_config_like_finetune_does(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text("backbone: b\nloss_weights: region_class\ngrids: {ft: {lr: [3.0e-5]}}\n")
     assert expand(p, "ft")[0]["run"] == "ft_b_lr3e-05_s0_rwrc"
+
+
+def test_sweep_names_a_reweighted_run_from_the_extra_args(capsys):
+    from rft.sweep import main as sweep_main
+
+    cfg = str(ROOT / "configs" / "satlas_swinv2b.yaml")
+    jobs = sweep_main([cfg, "--method", "ft", "--list", "--", "--loss_weights", "region_class"])
+    assert [j["run"] for j in jobs] == ["ft_satlas_swinv2b_lr3e-05_s0_rwrc"]
+    out = capsys.readouterr().out
+    assert "--run ft_satlas_swinv2b_lr3e-05_s0_rwrc" in out and "--loss_weights region_class" in out
+    plain = sweep_main([cfg, "--method", "ft", "--list"])
+    assert [j["run"] for j in plain] == ["ft_satlas_swinv2b_lr3e-05_s0"]

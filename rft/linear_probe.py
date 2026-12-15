@@ -7,7 +7,8 @@ saved weight/bias act on raw pooled features and load straight into `Classifier.
   python -m rft.linear_probe --backbone dinov2_vitb14 [--train_subset 20000]
 writes outputs/<run>/{head.pt, lp_sweep.json, run.json, preds_<split>.parquet} for all 5 splits.
 
---solver lbfgs (the matched recipe for the new backbones; also `lp_solver: lbfgs` in --config):
+--solver lbfgs (also `lp_solver: lbfgs` in --config; the default, and the only solver allowed, for the
+matched-recipe backbones in LBFGS_ONLY_BACKBONES):
 Parthav's CLIP linear probe (clip_fmow.train_linear_head). Torch L-BFGS (lr 1, history 20, strong-Wolfe
 line search, one step of up to 300 iterations) on L2-normalised features, full batch, zero-initialised
 weight and bias, loss = mean cross-entropy + wd * ||W||^2 (bias unpenalised), wd in {0, 1e-7, 1e-6, 1e-5,
@@ -37,6 +38,9 @@ DEFAULT_CS = [1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0]
 LBFGS_WDS = [0.0, 1e-7, 1e-6, 1e-5, 1e-4]   # Parthav's grid
 LBFGS_ITERS = 300
 SOLVERS = ("sklearn", "lbfgs")
+# Backbones on the matched recipe: L-BFGS is their default and the only solver allowed.
+LBFGS_ONLY_BACKBONES = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m",
+                        "clip_vitl14", "skyclip_vitl14")
 
 
 def head_logits(X, W, b):
@@ -158,14 +162,20 @@ def main(argv=None):
     ap.add_argument("--feat_norm", action="store_true", help="L2-normalise features first (zero-shot style heads)")
     ap.add_argument("--num_classes", type=int)
     ap.add_argument("--config", help="finetune YAML; its lp_solver (if any) is the default --solver")
-    ap.add_argument("--solver", choices=SOLVERS, help="sklearn (default) or lbfgs (Parthav's; implies --feat_norm)")
+    ap.add_argument("--solver", choices=SOLVERS,
+                    help="sklearn (default for old backbones) or lbfgs (Parthav's; implies --feat_norm; default and "
+                         "required for the matched-recipe backbones)")
     ap.add_argument("--wds", type=float, nargs="+", default=LBFGS_WDS, help="lbfgs: weight-decay grid")
     ap.add_argument("--lbfgs_iters", type=int, default=LBFGS_ITERS)
     ap.add_argument("--device", help="lbfgs: torch device (default cuda > mps > cpu)")
     a = ap.parse_args(argv)
-    solver = a.solver or load_yaml(a.config).get("lp_solver") or "sklearn"
+    matched = a.backbone in LBFGS_ONLY_BACKBONES
+    solver = a.solver or load_yaml(a.config).get("lp_solver") or ("lbfgs" if matched else "sklearn")
     if solver not in SOLVERS:
         raise SystemExit(f"unknown lp_solver {solver!r}; expected one of {SOLVERS}")
+    if matched and solver != "lbfgs":
+        raise SystemExit(f"{a.backbone} uses the matched recipe: its linear probe must be --solver lbfgs, "
+                         f"not {solver!r}")
     feat_norm = True if solver == "lbfgs" else a.feat_norm
 
     fdir = Path(a.features_dir or f"features/{a.backbone}")

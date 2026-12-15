@@ -19,7 +19,8 @@ warmup_steps: 300
 aug: rrc
 feat_norm: true
 keep: last
-loss_weights: none          # region_class only for the Africa-fix run (pass --loss_weights region_class)
+loss_weights: none          # region_class only for the Africa-fix run: rft.sweep <this> ... -- --loss_weights
+                            # region_class (the sweep then names the run ..._rwrc)
 seed: 0
 subset_seed: 0
 lora_rank: null
