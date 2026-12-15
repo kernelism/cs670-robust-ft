@@ -6,6 +6,8 @@ CLIP:   theta0 = pretrained backbone + zero-shot head file (or the LP head for t
   python -m rft.wise --backbone dinov2_vitb14 --lp_head outputs/lp_dinov2_vitb14/head.pt \
       --ft_ckpt checkpoints/<lpft run>/best.pt --run wise_<lpft run>
 writes outputs/<run>/a<alpha>/{preds_<split>.parquet, run.json}; alphas already done are skipped.
+--ft_ckpt is the checkpoint the fine-tuned run was evaluated with: best.pt (keep=best) or final.pt (keep=last).
+The alpha grid is --alphas, else the config's wise_alphas (--config), else 0, 0.1, ..., 1.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ import torch
 from .data import EVAL_SPLITS, load_metadata
 from .evaluate import eval_transform, predict, read_preds
 from .models import build_classifier, head_hash, load_head, merged_state_dict
-from .utils import get_device, resolve_data_dir, write_json
+from .utils import get_device, load_yaml, resolve_data_dir, write_json
 
 ALPHAS = [round(i / 10, 1) for i in range(11)]
 
@@ -71,9 +73,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--backbone", required=True)
     ap.add_argument("--lp_head", required=True, help="head for theta0 (LP head, or CLIP zero-shot head)")
-    ap.add_argument("--ft_ckpt", required=True, help="theta1 weights (best.pt of the fine-tuned run)")
+    ap.add_argument("--ft_ckpt", required=True,
+                    help="theta1 weights (best.pt of a keep=best run, final.pt of a keep=last run)")
     ap.add_argument("--run", required=True)
-    ap.add_argument("--alphas", type=float, nargs="+", default=ALPHAS)
+    ap.add_argument("--alphas", type=float, nargs="+", help="default: the config's wise_alphas, else ALPHAS")
+    ap.add_argument("--config", help="finetune YAML; its wise_alphas (if any) is the default --alphas")
     ap.add_argument("--eval_splits", nargs="+", default=list(EVAL_SPLITS))
     ap.add_argument("--data_dir")
     ap.add_argument("--out_dir", default="outputs")
@@ -84,6 +88,7 @@ def main(argv=None):
     ap.add_argument("--allow_head_mismatch", action="store_true",
                     help="allow a theta1 that was not initialised from --lp_head (e.g. WiSE on plain FT)")
     a = ap.parse_args(argv)
+    alphas = a.alphas or load_yaml(a.config).get("wise_alphas") or ALPHAS
     device = get_device(a.device)
     data_dir = resolve_data_dir(a.data_dir)
     meta = load_metadata(data_dir)
@@ -107,7 +112,7 @@ def main(argv=None):
         raise SystemExit(f"feat_norm differs between theta0 ({fn0}) and theta1 ({fn1})")
     model = build_classifier(a.backbone, a.num_classes, pretrained=False, feat_norm=fn0)
     tf = eval_transform(a.backbone)
-    for alpha in a.alphas:
+    for alpha in alphas:
         alpha = round(float(alpha), 4)
         run_dir = Path(a.out_dir) / a.run / f"a{alpha:.1f}"
         if all((run_dir / f"preds_{s}.parquet").exists() for s in a.eval_splits):

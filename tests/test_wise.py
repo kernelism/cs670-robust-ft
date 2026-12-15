@@ -160,3 +160,27 @@ def test_alpha0_disagreement_with_the_lp_run_warns(contract, tmp_path, capsys):
     meta = json.loads((tmp_path / "o" / "wise" / "a0.0" / "run.json").read_text())
     assert meta["lp_agreement_id_val"] < 0.99
     assert "WARNING" in capsys.readouterr().out
+
+
+def test_wise_alpha_grid_can_come_from_the_config(contract, tmp_path):
+    head = _head(tmp_path)
+    ck = _theta1(tmp_path, head)
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("backbone: test_vit\nwise_alphas: [0, 0.2, 0.5]\n")
+    out = tmp_path / "o"
+    wise_main(["--backbone", "test_vit", "--lp_head", str(head), "--ft_ckpt", str(ck), "--run", "wise",
+               "--out_dir", str(out), "--data_dir", str(contract), "--num_classes", "4", "--device", "cpu",
+               "--num_workers", "0", "--eval_splits", "test", "--config", str(cfg)])
+    assert sorted(p.name for p in (out / "wise").iterdir()) == ["a0.0", "a0.2", "a0.5"]
+
+
+def test_explicit_alphas_override_the_config(contract, tmp_path):
+    head = _head(tmp_path)
+    ck = _theta1(tmp_path, head)
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("backbone: test_vit\nwise_alphas: [0, 0.2, 0.5]\n")
+    out = tmp_path / "o"
+    wise_main(["--backbone", "test_vit", "--lp_head", str(head), "--ft_ckpt", str(ck), "--run", "wise",
+               "--out_dir", str(out), "--data_dir", str(contract), "--num_classes", "4", "--device", "cpu",
+               "--num_workers", "0", "--eval_splits", "test", "--config", str(cfg), "--alphas", "1"])
+    assert sorted(p.name for p in (out / "wise").iterdir()) == ["a1.0"]

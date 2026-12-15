@@ -23,9 +23,28 @@ def load_metadata(root: str | Path) -> pd.DataFrame:
     return meta.sort_values("idx").reset_index(drop=True)
 
 
-def build_transform(mean, std, train: bool):
-    """Images are already 224x224. Training aug is a horizontal flip, identical for every method."""
-    ops = [T.RandomHorizontalFlip()] if train else []
+AUGS = ("flip", "rrc")
+
+
+def build_transform(mean, std, train: bool, input_size: int = 224, aug: str = "flip"):
+    """Images are stored at 224x224.
+      aug='flip' (default, the old recipe): horizontal flip only; resized (bicubic) to input_size first
+                 if the backbone wants another size (Satlas: 256).
+      aug='rrc'  (matched recipe, Parthav's CLIP recipe): RandomResizedCrop(input_size, scale=(0.5, 1),
+                 bicubic, default ratio 3/4..4/3) + horizontal flip.
+      eval:      ToTensor + Normalize, after a bicubic resize to input_size when it is not 224.
+    The same transform is used for every method of a backbone."""
+    if aug not in AUGS:
+        raise ValueError(f"unknown aug {aug!r}; expected one of {AUGS}")
+    input_size = int(input_size)
+    bicubic = T.InterpolationMode.BICUBIC
+    resize = [T.Resize(input_size, interpolation=bicubic), T.CenterCrop(input_size)] if input_size != 224 else []
+    if not train:
+        ops = resize
+    elif aug == "rrc":
+        ops = [T.RandomResizedCrop(input_size, scale=(0.5, 1.0), interpolation=bicubic), T.RandomHorizontalFlip()]
+    else:
+        ops = resize + [T.RandomHorizontalFlip()]
     ops += [T.ToTensor(), T.Normalize(mean, std)]
     return T.Compose(ops)
 

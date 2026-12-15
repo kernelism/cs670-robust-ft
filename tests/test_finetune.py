@@ -225,3 +225,163 @@ def test_resume_with_auto_warmup_refuses_a_different_explicit_warmup(contract, t
         finetune_main(_auto_warmup_args(contract, tmp_path, "r", "--warmup_steps", str(resolved + 7)))
     out = finetune_main(_auto_warmup_args(contract, tmp_path, "r"))
     assert out["status"] == "done"
+
+
+# ---- matched-recipe switches: aug, feat_norm, keep, loss_weights, warmup ---------------------------
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+
+def _run_json(tmp_path, run):
+    return json.loads((tmp_path / "outputs" / run / "run.json").read_text())
+
+
+def test_new_recipe_keys_default_to_the_old_behaviour(contract, tmp_path):
+    finetune_main(_args(contract, tmp_path, "d", "--epochs", "1"))
+    meta = _run_json(tmp_path, "d")
+    assert (meta["aug"], meta["feat_norm"], meta["keep"], meta["loss_weights"]) == ("flip", False, "best", "none")
+    assert meta["eval_ckpt"] == "best.pt" and meta["input_size"] == 224
+    assert (tmp_path / "ckpt" / "d" / "best.pt").exists()
+
+
+def test_matched_recipe_run_records_every_key_and_evaluates_the_last_epoch(contract, tmp_path):
+    from rft.evaluate import main as eval_main
+
+    head = _lp_head(tmp_path, feat_norm=True)
+    finetune_main(_args(contract, tmp_path, "m", "--method", "lpft", "--init_head", str(head), "--aug", "rrc",
+                        "--feat_norm", "--keep", "last", "--loss_weights", "region_class", "--warmup_steps", "300"))
+    meta = _run_json(tmp_path, "m")
+    assert (meta["aug"], meta["feat_norm"], meta["keep"], meta["loss_weights"]) == ("rrc", True, "last",
+                                                                                     "region_class")
+    assert meta["warmup_steps"] == 300 and meta["eval_ckpt"] == "final.pt" and meta["eval_epoch"] == 2
+    assert meta["model_feat_norm"] is True
+    assert 0 < meta["loss_weight_min"] <= 1 <= meta["loss_weight_max"] <= 10
+    assert (tmp_path / "outputs" / "m" / "loss_weights.csv").exists()
+    ck = tmp_path / "ckpt" / "m"
+    assert (ck / "final.pt").exists() and not (ck / "best.pt").exists()  # nothing can pick the wrong epoch
+    final = torch.load(ck / "final.pt", weights_only=False)
+    assert final["feat_norm"] is True and final["keep"] == "last"
+    eval_main(["--backbone", "test_vit", "--ckpt", str(ck / "final.pt"), "--run", "chk",
+               "--out_dir", str(tmp_path / "outputs"), "--data_dir", str(contract), "--num_classes", "4",
+               "--device", "cpu", "--num_workers", "0", "--splits", "test"])
+    a = pd.read_parquet(tmp_path / "outputs" / "m" / "preds_test.parquet")
+    b = pd.read_parquet(tmp_path / "outputs" / "chk" / "preds_test.parquet")
+    assert np.allclose(np.stack(a.logits), np.stack(b.logits), atol=1e-5)
+
+
+def test_feat_norm_ft_normalises_features_for_a_random_head(contract, tmp_path):
+    finetune_main(_args(contract, tmp_path, "fn", "--epochs", "1", "--feat_norm"))
+    assert torch.load(tmp_path / "ckpt" / "fn" / "best.pt", weights_only=False)["feat_norm"] is True
+    m = setup_model(dict(backbone="test_vit", num_classes=4, init_head=None, seed=0, feat_norm=True))
+    assert m.feat_norm is True
+
+
+def test_feat_norm_lpft_refuses_a_head_fit_without_feat_norm(contract, tmp_path):
+    head = _lp_head(tmp_path, feat_norm=False)
+    with pytest.raises(SystemExit, match="feat_norm"):
+        finetune_main(_args(contract, tmp_path, "x", "--method", "lpft", "--init_head", str(head), "--feat_norm"))
+
+
+def test_feat_norm_false_keeps_the_old_zero_shot_head_behaviour(contract, tmp_path):
+    head = _lp_head(tmp_path, feat_norm=True)
+    finetune_main(_args(contract, tmp_path, "zs", "--epochs", "1", "--method", "ft_zs", "--init_head", str(head)))
+    assert _run_json(tmp_path, "zs")["feat_norm"] is False
+    assert _run_json(tmp_path, "zs")["model_feat_norm"] is True
+
+
+@pytest.mark.parametrize("flag,key", [(["--aug", "rrc"], "aug"), (["--feat_norm"], "feat_norm"),
+                                      (["--keep", "last"], "keep"),
+                                      (["--loss_weights", "region_class"], "loss_weights")])
+def test_a_changed_recipe_key_is_refused_on_a_done_run(contract, tmp_path, flag, key):
+    finetune_main(_args(contract, tmp_path, "r", "--epochs", "1"))
+    with pytest.raises(SystemExit, match=key):
+        finetune_main(_args(contract, tmp_path, "r", "--epochs", "1", *flag))
+
+
+def test_a_changed_recipe_key_is_refused_on_resume(contract, tmp_path):
+    finetune_main(_args(contract, tmp_path, "r", "--stop_after_epochs", "1"))
+    with pytest.raises(SystemExit, match="aug"):
+        finetune_main(_args(contract, tmp_path, "r", "--aug", "rrc"))
+
+
+def test_run_json_from_before_the_recipe_keys_still_counts_as_the_default_recipe():
+    from rft.finetune import config_mismatch
+
+    old = dict(backbone="b", method="ft", lr=3e-5, warmup_steps=10)
+    assert config_mismatch(old, dict(old, aug="flip", feat_norm=False, keep="best", loss_weights="none")) == []
+    assert config_mismatch(old, dict(old, aug="rrc")) == ["aug"]
+
+
+def test_explicit_warmup_is_honoured_even_when_longer_than_the_run(contract, tmp_path):
+    from rft.finetune import make_lr_lambda
+
+    finetune_main(_args(contract, tmp_path, "w", "--warmup_steps", "300"))
+    meta = _run_json(tmp_path, "w")
+    assert meta["warmup_steps"] == 300 and meta["total_steps"] == 6
+    assert meta["history"][-1]["lr_end"] == pytest.approx(1e-3 * make_lr_lambda(300, 6)(6))
+
+
+def test_region_class_weights_are_clipped_inverse_cell_frequencies_with_mean_one():
+    from rft.finetune import region_class_weights
+
+    # cells (region, y): (0,0) x 400, (0,1) x 100, (1,0) x 20, (1,1) x 1
+    counts = {(0, 0): 400, (0, 1): 100, (1, 0): 20, (1, 1): 1}
+    rows = [(r, y) for (r, y), n in counts.items() for _ in range(n)]
+    meta = pd.DataFrame(dict(idx=np.arange(len(rows)) * 2 + 5, region=[r for r, _ in rows], y=[y for _, y in rows]))
+    w, info = region_class_weights(meta, clip=10.0)
+    assert list(w.index) == list(meta.idx)
+    assert w.mean() == pytest.approx(1.0, abs=1e-9) and w.max() <= 10.0 + 1e-9
+    per_cell = meta.assign(w=w.to_numpy()).groupby(["region", "y"]).w.agg(["min", "max"])
+    assert (per_cell["min"] == per_cell["max"]).all()  # one weight per cell
+    cw = per_cell["min"]
+    assert cw[(1, 1)] == pytest.approx(10.0)  # the 1-example cell is clipped
+    for a, b in [((0, 0), (0, 1)), ((0, 1), (1, 0))]:  # unclipped cells: weight ~ 1 / count
+        assert cw[a] * counts[a] == pytest.approx(cw[b] * counts[b])
+    assert info["min"] == pytest.approx(cw.min()) and info["max"] == pytest.approx(10.0)
+    assert info["n_cells"] == 4 and info["clip"] == 10.0
+
+
+def test_weighted_loss_composes_with_grad_accumulation(contract, tmp_path):
+    lw = ["--loss_weights", "region_class", "--epochs", "1"]
+    finetune_main(_args(contract, tmp_path, "w16", *lw, "--batch_size", "16"))
+    finetune_main(_args(contract, tmp_path, "w4", *lw, "--batch_size", "4"))
+    finetune_main(_args(contract, tmp_path, "plain", "--epochs", "1", "--batch_size", "16"))
+    a = _weights(tmp_path / "ckpt" / "w16" / "final.pt")
+    b = _weights(tmp_path / "ckpt" / "w4" / "final.pt")
+    c = _weights(tmp_path / "ckpt" / "plain" / "final.pt")
+    for k in a:
+        assert torch.allclose(a[k], b[k], atol=1e-5), k
+    assert not all(torch.allclose(a[k], c[k], atol=1e-6) for k in a)  # the weights change training
+
+
+def test_reweighted_runs_get_their_own_default_name():
+    from rft.finetune import default_run_name
+
+    base = dict(method="ft", backbone="b", lr=3e-5, seed=0)
+    assert default_run_name(base) == "ft_b_lr3e-05_s0"
+    assert default_run_name(dict(base, loss_weights="none")) == "ft_b_lr3e-05_s0"
+    assert default_run_name(dict(base, loss_weights="region_class")) == "ft_b_lr3e-05_s0_rwrc"
+
+
+def test_bad_recipe_values_in_a_config_are_rejected(tmp_path):
+    from rft.finetune import resolve_cfg
+
+    for bad in ("aug: crop", "keep: middle", "loss_weights: class"):
+        p = tmp_path / "c.yaml"
+        p.write_text(f"backbone: test_vit\n{bad}\n")
+        with pytest.raises(SystemExit):
+            resolve_cfg(["--config", str(p)])
+
+
+def test_matched_recipe_resume_matches_uninterrupted(contract, tmp_path):
+    head = _lp_head(tmp_path, feat_norm=True)
+    rec = ["--method", "lpft", "--init_head", str(head), "--aug", "rrc", "--feat_norm", "--keep", "last",
+           "--loss_weights", "region_class", "--warmup_steps", "300"]
+    finetune_main(_args(contract, tmp_path, "straight", *rec))
+    finetune_main(_args(contract, tmp_path, "resumed", *rec, "--stop_after_epochs", "1"))
+    finetune_main(_args(contract, tmp_path, "resumed", *rec))
+    a = _weights(tmp_path / "ckpt" / "straight" / "final.pt")
+    b = _weights(tmp_path / "ckpt" / "resumed" / "final.pt")
+    for k in a:
+        assert torch.allclose(a[k], b[k], atol=1e-6), k
+    assert _run_json(tmp_path, "resumed")["loss_weight_max"] == _run_json(tmp_path, "straight")["loss_weight_max"]

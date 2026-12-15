@@ -98,3 +98,75 @@ def test_stratified_subset_keeps_class_proportions():
 def test_stratified_subset_larger_than_data_returns_all():
     df = _toy_train()
     assert sorted(stratified_subset(df, 10_000, seed=0)) == sorted(df.idx)
+
+
+# ---- input_size / aug (matched recipe) ------------------------------------------------------------
+from torchvision import transforms as T  # noqa: E402
+
+
+def _ops(tf):
+    return [type(op).__name__ for op in tf.transforms]
+
+
+def test_default_transform_is_the_old_one():
+    for train in (True, False):
+        assert _ops(build_transform(MEAN, STD, train=train)) == _ops(
+            build_transform(MEAN, STD, train=train, input_size=224, aug="flip"))
+    assert _ops(build_transform(MEAN, STD, train=True)) == ["RandomHorizontalFlip", "ToTensor", "Normalize"]
+    assert _ops(build_transform(MEAN, STD, train=False)) == ["ToTensor", "Normalize"]
+
+
+@pytest.mark.parametrize("size", [224, 256])
+def test_rrc_is_bicubic_random_resized_crop_scale_half_to_one_plus_flip(contract, size):
+    tf = build_transform(MEAN, STD, train=True, input_size=size, aug="rrc")
+    assert _ops(tf) == ["RandomResizedCrop", "RandomHorizontalFlip", "ToTensor", "Normalize"]
+    rrc = tf.transforms[0]
+    assert tuple(rrc.size) == (size, size) and tuple(rrc.scale) == (0.5, 1.0)
+    assert rrc.interpolation == T.InterpolationMode.BICUBIC
+    assert tuple(rrc.ratio) == pytest.approx((3 / 4, 4 / 3))  # torchvision default, as in Parthav's recipe
+    img = FMoWDataset(contract, "train", None).load_image(0)
+    torch.manual_seed(0)
+    outs = [tf(img) for _ in range(10)]
+    assert all(o.shape == (3, size, size) for o in outs)
+    assert len({tuple(o.flatten()[:50].tolist()) for o in outs}) > 2  # crops, not just flips
+
+
+def test_eval_transform_resizes_bicubic_to_the_input_size(contract):
+    img = FMoWDataset(contract, "id_val", None).load_image(0)
+    x = build_transform(MEAN, STD, train=False, input_size=256)(img)
+    assert x.shape == (3, 256, 256)
+    ref = img.resize((256, 256), resample=__import__("PIL").Image.BICUBIC)
+    ref = (torch.from_numpy(np.asarray(ref, dtype=np.float32) / 255.0).permute(2, 0, 1) - 0.5) / 0.25
+    assert torch.allclose(x, ref, atol=1e-5)
+
+
+def test_flip_aug_at_a_larger_input_size_resizes_then_flips(contract):
+    img = FMoWDataset(contract, "train", None).load_image(0)
+    tf = build_transform(MEAN, STD, train=True, input_size=256, aug="flip")
+    assert _ops(tf)[-3:] == ["RandomHorizontalFlip", "ToTensor", "Normalize"]
+    assert tf(img).shape == (3, 256, 256)
+
+
+def test_unknown_aug_is_rejected():
+    with pytest.raises(ValueError, match="aug"):
+        build_transform(MEAN, STD, train=True, aug="mixup")
+
+
+def test_eval_transform_of_a_backbone_follows_backbone_spec(contract, monkeypatch):
+    import rft.evaluate as ev
+
+    spec = dict(input_size=256, mean=MEAN, std=STD, family="satlas", has_text_tower=False)
+    monkeypatch.setattr(ev, "backbone_spec", lambda name: spec)
+    img = FMoWDataset(contract, "id_val", None).load_image(0)
+    assert ev.eval_transform("anything")(img).shape == (3, 256, 256)
+    ref = build_transform(MEAN, STD, train=False, input_size=256)(img)
+    assert torch.equal(ev.eval_transform("anything")(img), ref)
+
+
+def test_backbone_spec_of_old_backbones_is_224_and_their_norm_stats():
+    from rft.models import backbone_spec, model_norm_stats
+
+    for name in ("dinov2_vitb14", "clip_vitb16", "test_vit"):
+        s = backbone_spec(name)
+        assert s["input_size"] == 224
+        assert (tuple(s["mean"]), tuple(s["std"])) == model_norm_stats(name)
