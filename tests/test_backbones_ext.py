@@ -63,16 +63,23 @@ def test_backbone_spec_returns_a_copy():
 
 
 # ----------------------------------------------------------------------------- real architectures (no weights)
-def test_dinov3_feature_is_cls_after_final_norm_at_224():
+def test_dinov3_feature_is_mean_of_patch_tokens_after_final_norm_at_224():
+    """Readout decided 2026-12-15 on id_val (LP diagnostic): mean of the 196 patch tokens after the final norm,
+    CLS and the 4 register tokens excluded, for both DINOv3 models alike."""
+    for key in ("dinov3_vitl16_web", "dinov3_vitl16_sat"):
+        kw = BACKBONES[key]["kwargs"]
+        assert kw["global_pool"] == "avg" and kw["use_fc_norm"] is False and kw["img_size"] == 224
     bb = create_backbone("dinov3_vitl16_sat", pretrained=False).eval()
-    assert bb.global_pool == "token" and isinstance(bb.norm, nn.LayerNorm)
+    assert bb.global_pool == "avg" and bb.num_prefix_tokens == 5 and isinstance(bb.norm, nn.LayerNorm)
     assert isinstance(bb.fc_norm, nn.Identity) and isinstance(bb.head, nn.Identity)
     assert bb.patch_embed.grid_size == (14, 14)
     x = torch.randn(1, 3, 224, 224)
     with torch.no_grad():
         f = bb(x)
-        assert f.shape == (1, 1024)
-        assert torch.allclose(f, bb.forward_features(x)[:, 0], atol=1e-5)
+        tokens = bb.forward_features(x)        # final norm already applied (use_fc_norm=False)
+        assert tokens.shape == (1, 5 + 196, 1024) and f.shape == (1, 1024)
+        assert torch.allclose(f, tokens[:, 5:].mean(1), atol=1e-5)
+        assert not torch.allclose(f, tokens[:, 0], atol=1e-3) and not torch.allclose(f, tokens.mean(1), atol=1e-4)
 
 
 def test_clip_vitl14_feature_is_768d_projection_with_quickgelu():

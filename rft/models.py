@@ -8,7 +8,8 @@ The pooled feature is the same tensor the linear probe is trained on:
                    can be loaded with `save_head(..., feat_norm=True)` + `load_head`.
 
 Satellite round (2026-12-15 spec), every feature the pooled embedding the model was pretrained to produce:
-  * dinov3_vitl16_web / _sat: CLS token after the final norm (1024-d), timm Eva at 224 (RoPE, 14x14 grid).
+  * dinov3_vitl16_web / _sat: mean of the 196 patch tokens after the final norm, CLS + 4 registers excluded
+                   (1024-d), timm Eva at 224 (RoPE, 14x14 grid); chosen on id_val (see _DINOV3_TIMM).
   * clip_vitl14:   projected image embedding (768-d), timm openai QuickGELU image tower; text from open_clip.
   * skyclip_vitl14: projected image embedding (768-d), open_clip ViT-L-14-quickgelu + SkyScript checkpoint.
   * satlas_swinv2b: global average pool of the last Swin-v2-B stage after the final norm (1024-d), input 256.
@@ -27,7 +28,11 @@ import torch.nn.functional as F
 
 _CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
 _CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
-_DINOV3_TIMM = dict(img_size=224, num_classes=0, global_pool="token")
+# DINOv3 readout: mean of the patch tokens after the final norm, CLS + 4 registers excluded (timm Eva global_pool='avg'
+# pools x[:, num_prefix_tokens:]; use_fc_norm=False keeps the pretrained final norm on every token before pooling).
+# Chosen on id_val only (LP on L2-normalised features, 3k train / 1k id_val): sat CLS 31.2 -> patch mean 37.3,
+# web 42.9 -> 41.8 (within noise); applied to both DINOv3 models alike.
+_DINOV3_TIMM = dict(img_size=224, num_classes=0, global_pool="avg", use_fc_norm=False)
 
 BACKBONES = {
     "dinov2_vitb14": dict(

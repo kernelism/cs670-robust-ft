@@ -66,7 +66,10 @@ Parthav's CLIP recipe, so every new number is comparable with every other new nu
   the zero-shot head (`ft_zs`), the original WiSE-FT setting.
 - 1 seed (seed 0). Justification: 3-seed std on the existing runs was ≤ 0.8 points.
 - No lr sweep (equal budget across backbones). Nothing tuned on OOD.
-- Feature = pooled embedding the model was pretrained to produce: DINOv3 CLS token after final norm; CLIP/SkyCLIP
+- Feature = pooled embedding: DINOv3 mean of patch tokens after the final norm, CLS + 4 register tokens excluded
+  (timm Eva `global_pool='avg'`, `use_fc_norm=False`), input 224 — decided 2026-12-15 from a diagnostic on id_val only
+  (LP on L2-normalised features, 3k train / 1k id_val: sat CLS 31.2 -> patch mean 37.3, web 42.9 -> 41.8, within
+  noise) and applied identically to both DINOv3 models; CLIP/SkyCLIP
   projected image embedding; Satlas global-average-pooled last stage; Prithvi mean of encoder tokens.
 - Zero-shot prompts for CLIP/SkyCLIP: Parthav's FMoW prompt templates/classnames (results/clip, his repo), same
   for both models.
