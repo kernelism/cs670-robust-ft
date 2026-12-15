@@ -14,3 +14,10 @@ pyyaml==6.0.4
 tqdm==4.70.1
 matplotlib==3.11.2
 pytest==9.2.0
+# satellite round (2026-12-15): CLIP/SkyCLIP text towers + SkyCLIP image tower; Prithvi encoder (rft/prithvi_mae.py)
+open_clip_torch==4.3.0
+ftfy==6.3.1
+regex==2026.12.10
+einops==0.8.2
+# torchgeo==0.10.1 was installed only to check the Satlas loader against torchgeo.models.swin_v2_b once;
+# rft builds Satlas with torchvision + the same checkpoint URL/hash, so torchgeo is not a runtime dependency.

@@ -2,3 +2,9 @@
 # pandas, pyarrow, scikit-learn and matplotlib (reinstalling them breaks the image or
 # costs minutes). Only pin what the pipeline needs that the images may lack or ship old.
 timm==1.0.31
+# satellite round: open_clip (CLIP/SkyCLIP), einops (Prithvi). open_clip_torch 4.3.0 declares torch>=2.6 and
+# timm>=1.0.30: check the image's torch first so pip never replaces the preinstalled CUDA build.
+open_clip_torch==4.3.0
+ftfy==6.3.1
+regex==2026.12.10
+einops==0.8.2
