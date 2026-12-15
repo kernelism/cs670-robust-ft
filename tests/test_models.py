@@ -13,7 +13,10 @@ from rft.models import (
 
 def test_registry_names_the_two_project_backbones():
     assert BACKBONES["dinov2_vitb14"]["timm_name"] == "vit_base_patch14_dinov2.lvd142m"
-    assert BACKBONES["clip_vitb16"]["timm_name"] == "vit_base_patch16_clip_224.openai"
+    # OpenAI CLIP weights need QuickGELU; the open_clip text tower (zero-shot head) is ViT-B-16-quickgelu
+    assert BACKBONES["clip_vitb16"]["timm_name"] == "vit_base_patch16_clip_quickgelu_224.openai"
+    assert BACKBONES["clip_vitb16"]["text_tower"]["open_clip_name"] == "ViT-B-16-quickgelu"
+    assert BACKBONES["clip_vitl14"]["timm_name"] == "vit_large_patch14_clip_quickgelu_224.openai"
 
 
 def test_classifier_is_backbone_plus_linear_head_on_pooled_feature():

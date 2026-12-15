@@ -2,7 +2,7 @@
 
 The pooled feature is the same tensor the linear probe is trained on:
   * dinov2_vitb14: CLS token after the final LayerNorm (768-d), timm global_pool='token'.
-  * clip_vitb16:   CLIP's projected image embedding (512-d) = timm's openai `head`
+  * clip_vitb16:   CLIP's projected image embedding (512-d) = timm's openai QuickGELU `head`
                    (= visual.proj, zero bias). This matches open_clip/clip `encode_image`,
                    so a zero-shot text head (62x512 class embeddings, times the logit scale)
                    can be loaded with `save_head(..., feat_norm=True)` + `load_head`.
@@ -36,7 +36,9 @@ BACKBONES = {
         kwargs=dict(img_size=224, num_classes=0),
     ),
     "clip_vitb16": dict(
-        timm_name="vit_base_patch16_clip_224.openai",
+        # QuickGELU, as the OpenAI weights were trained (plain vit_base_patch16_clip_224.openai builds nn.GELU and
+        # drifts from open_clip's encode_image, so the open_clip zero-shot head would not match it)
+        timm_name="vit_base_patch16_clip_quickgelu_224.openai",
         kwargs=dict(),  # keep the 768->512 projection head (no classifier)
         text_tower=dict(open_clip_name="ViT-B-16-quickgelu", pretrained="openai"),
     ),

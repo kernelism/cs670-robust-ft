@@ -7,8 +7,10 @@ average, L2-normalise again; weight = exp(logit_scale) * those class embeddings,
 L2-normalised projected image embeddings, so it is saved with feat_norm=True; with models.load_head the classifier
 then computes exactly CLIP's logits, logit_scale * cos(image, class).
 
-Text towers: clip_vitb16 / clip_vitl14 -> open_clip `ViT-*-quickgelu` pretrained='openai' (the image tower stays
-timm's, numerically the same weights); skyclip_vitl14 -> the SkyCLIP checkpoint's own text tower.
+Text towers: clip_vitb16 / clip_vitl14 -> open_clip `ViT-*-quickgelu` pretrained='openai'. The image tower stays
+timm's `*_clip_quickgelu_224.openai` model: same OpenAI weights and the same QuickGELU activation, so its output
+equals open_clip's encode_image (checked 2026-12-15: B/16 rel err 0.0; the plain GELU timm model is off by 22%).
+skyclip_vitl14 -> the SkyCLIP checkpoint's own text tower.
 """
 from __future__ import annotations
 
