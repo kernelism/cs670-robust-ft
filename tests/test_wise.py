@@ -184,3 +184,29 @@ def test_explicit_alphas_override_the_config(contract, tmp_path):
                "--out_dir", str(out), "--data_dir", str(contract), "--num_classes", "4", "--device", "cpu",
                "--num_workers", "0", "--eval_splits", "test", "--config", str(cfg), "--alphas", "1"])
     assert sorted(p.name for p in (out / "wise").iterdir()) == ["a1.0"]
+
+
+def test_deadline_stops_before_an_alpha_that_would_end_after_it(contract, tmp_path, monkeypatch, capsys):
+    """Each alpha 'takes' 100 s on a fake clock; with 150 s left after the first, the second would overrun."""
+    import time as _time
+
+    from rft import wise as W
+
+    clock = [1_000_000.0]
+    monkeypatch.setattr(_time, "time", lambda: clock[0])
+    real = W.predict
+
+    def slow_predict(*a, **k):
+        clock[0] += 100
+        return real(*a, **k)
+    monkeypatch.setattr(W, "predict", slow_predict)
+    head = _head(tmp_path)
+    ck = _theta1(tmp_path, head)
+    out = tmp_path / "outputs"
+    _wise(contract, out, head, ck, "--deadline", str(clock[0] + 250))
+    assert (out / "wise" / "a0.0" / "run.json").exists() and (out / "wise" / "a0.5" / "run.json").exists()
+    assert not (out / "wise" / "a1.0").exists()
+    assert "deadline" in capsys.readouterr().out
+    # the rerun (no deadline) skips the finished alphas and does the rest
+    _wise(contract, out, head, ck)
+    assert (out / "wise" / "a1.0" / "preds_test.parquet").exists()

@@ -176,3 +176,44 @@ def test_wise_accepts_one_run_name_or_a_list(name, monkeypatch, tmp_path):
     assert len(two) == 2 and "--run wise_lpft_b" in two[1]
     with pytest.raises(SystemExit, match="WISE_RUN"):
         _run_stage(name, monkeypatch, STAGES="wise", **_ns(name, tmp_path))
+
+
+# ----------------------------------------------------------------------------- satellite stages
+@pytest.mark.parametrize("stages,ns,match", [
+    (["satA", "satB"], {}, "SAT_ROBUST"),
+    (["satB"], {"SAT_ROBUST": "best"}, "SAT_ROBUST"),
+    (["satC"], {}, "AFRICA_BACKBONE"),
+    (["satC"], {"AFRICA_BACKBONE": "dinov2_vitb14"}, "AFRICA_BACKBONE"),
+    (["satB"], {"SAT_ROBUST": "lpft", "CLIP_FULL": ["dinov3_vitl16_sat"]}, "CLIP_FULL"),
+])
+def test_bad_satellite_parameters_stop_before_anything_runs(monkeypatch, tmp_path, stages, ns, match):
+    with pytest.raises(SystemExit, match=match):
+        _run_stage("kaggle.ipynb", monkeypatch, STAGES=["features"] + stages, DRY_RUN=True, **ns,
+                   **_ns("kaggle.ipynb", tmp_path))
+
+
+def test_satellite_stages_are_kaggle_only(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit, match="unknown stage"):
+        _run_stage("colab.ipynb", monkeypatch, STAGES=["satA"], **_ns("colab.ipynb", tmp_path))
+
+
+def test_satellite_stage_uses_scratch_and_the_commit_deadline(monkeypatch, tmp_path):
+    cmds = _run_stage("kaggle.ipynb", monkeypatch, STAGES=["satC"], AFRICA_BACKBONE="dinov3_vitl16_web",
+                      MAX_HOURS=11.5, T0_AGO=1.0, DRY_RUN=True, SCRATCH="/scratch", **_ns("kaggle.ipynb", tmp_path))
+    ft = [c for c in cmds if "rft.sweep" in c]
+    assert len(ft) == 1 and "--ckpt_dir /scratch/checkpoints" in ft[0]
+    assert _sweep_deadline(ft[0].split("CUDA_VISIBLE_DEVICES=0 ")[1]) == 1_000_000.0 + 10.5 * 3600
+    assert f"> {tmp_path}/logs/ft_dinov3_vitl16_web_lr3e-05_s0_rwrc.log 2>&1" in ft[0]
+
+
+def test_kaggle_setup_keeps_the_image_torch_and_caches_off_working():
+    nb = json.loads((ROOT / "notebooks" / "kaggle.ipynb").read_text())
+    setup = "".join(nb["cells"][1]["source"])
+    assert 'os.environ["RFT_CACHE_DIR"] = f"{SCRATCH}/cache"' in setup and "/kaggle/working" not in setup.split(
+        "def pick_scratch")[1].split("SCRATCH = pick_scratch()")[0]
+    assert "pip -q install -r requirements-cloud.txt -c /tmp/rft_constraints.txt" in setup
+    assert "pip -q install --no-deps -r requirements-cloud-nodeps.txt" in setup
+    assert 'assert md.version("torch") == TORCH_BEFORE' in setup
+    req = (ROOT / "requirements-cloud.txt").read_text()
+    assert "open_clip" not in "".join(l for l in req.splitlines(True) if not l.startswith("#"))
+    assert "open_clip_torch==4.3.0" in (ROOT / "requirements-cloud-nodeps.txt").read_text()

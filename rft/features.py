@@ -2,6 +2,7 @@
 
   python -m rft.features --backbone dinov2_vitb14            # -> features/dinov2_vitb14/<split>.npy
 Files per split: <split>.npy (float32 N x D), <split>_idx.npy, <split>_y.npy. Existing splits are skipped.
+--weights_log PATH: write {backbone, files: {label: {path, sha256}}} of the pretrained weight files used (and print it).
 """
 from __future__ import annotations
 
@@ -14,8 +15,8 @@ from tqdm import tqdm
 
 from .data import SPLITS, FMoWDataset, load_metadata, make_loader, stratified_subset
 from .evaluate import eval_transform
-from .models import build_classifier
-from .utils import autocast, default_num_workers, get_device, resolve_data_dir
+from .models import build_classifier, weight_sha256
+from .utils import autocast, default_num_workers, get_device, resolve_data_dir, write_json
 
 
 def _paths(out_dir, split):
@@ -72,6 +73,7 @@ def main(argv=None):
     ap.add_argument("--device")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--subset", type=int, help="smoke tests: stratified N images per split (seed 0)")
+    ap.add_argument("--weights_log", help="JSON file for the sha256 of the pretrained weight files")
     a = ap.parse_args(argv)
     device = get_device(a.device)
     data_dir = resolve_data_dir(a.data_dir)
@@ -79,6 +81,11 @@ def main(argv=None):
     model = build_classifier(a.backbone, a.num_classes, pretrained=True)
     meta = load_metadata(data_dir)
     print(f"device={device} backbone={a.backbone} feat_dim={model.feat_dim} -> {out}")
+    if a.weights_log:
+        files = weight_sha256(a.backbone)
+        write_json(dict(backbone=a.backbone, files=files), a.weights_log)
+        for label, f in files.items():
+            print(f"  weights {label}: sha256 {f['sha256']}" + (f" (zip {f['zip_sha256']})" if f.get("zip_sha256") else ""))
     for split in a.splits:
         keep = stratified_subset(meta[meta.split == split], a.subset, 0) if a.subset else None
         extract_split_features(model, data_dir, split, out, device, a.batch_size, a.num_workers,

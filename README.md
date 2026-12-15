@@ -160,5 +160,32 @@ python scripts/kaggle_api.py fetch --from <owner>/<slug> --name v2   # same, via
 parameter lines replaced (`make_notebooks.kaggle_notebook`), so the stage commands have one source.
 It attaches the code dataset and the resume source; with no data among the inputs, the notebook builds it.
 Kernel slugs must start with `cs670-`; kernel folders are kept in `kaggle_runs/_kernels/`.
+
+### Satellite round on Kaggle (`rft/kaggle_stages.py`)
+```bash
+python scripts/kaggle_api.py launch --name cs670-sat0 --stages session0 --data <owner>/cs670-run2 --dry-run
+python scripts/kaggle_api.py launch --name cs670-sata --stages satA --data <owner>/cs670-run2
+python scripts/kaggle_api.py launch --name cs670-satb --stages satB --resume-from <owner>/cs670-sata \
+    --data <owner>/cs670-run2 --sat-robust lpft|wise [--clip-full clip_vitl14 ...]
+python scripts/kaggle_api.py launch --name cs670-satc --stages satC --resume-from <owner>/cs670-satb \
+    --data <owner>/cs670-run2 --africa-backbone <key>
+```
+- `session0`: `scripts/smoke_backbones.py` on CUDA for the six backbones (one process per GPU): micro 32 and 16
+  (grad checkpointing after an OOM), img/s train + eval, peak memory, kNN-1 / zero-shot sanity, weight sha256,
+  estimated 5-epoch FT GPU-hours -> `outputs/session0.json`. Then set `batch_size` / `grad_checkpointing` in
+  `configs/<key>.yaml` (the one place for the micro-batch) and `push-code`.
+- `satA`: DINOv3-sat, DINOv3-web, Satlas: features -> LP (L-BFGS, `--config`) -> FT, LP-FT -> WiSE (LP head,
+  LP-FT `final.pt`); Prithvi: features -> LP -> FT. `satB`: CLIP-L and SkyCLIP features -> LP, zero-shot head ->
+  zero-shot eval; keys in `--clip-full` (default `clip_vitl14`) also get FT, `ft_zs`, LP-FT, WiSE and `wise_zs`;
+  DINOv3-sat seeds 1-2 get FT + `--sat-robust`. `satC`: FT with `--loss_weights region_class` (`..._rwrc`).
+  Every finished run gets `python -m rft.wilds_eval` (`wilds_eval.json` in its output dir).
+- Jobs run in priority order, one per GPU, under one deadline (`MAX_HOURS` 11.5 by default): finetune and WiSE stop
+  cleanly before overrunning it; unfinished jobs resume in the next version (`--resume-from`, which must be a
+  COMPLETE kernel version). Job logs: `/kaggle/working/logs/`.
+- Disk: weight caches (`RFT_CACHE_DIR`, `HF_HOME`, `TORCH_HOME`), checkpoints and features live on a scratch
+  directory that Kaggle does not save. Finished runs are recognised from `outputs/<run>/run.json`, so only
+  unfinished runs' `last.pt` and the `final.pt` of runs whose WiSE has not run are copied to
+  `/kaggle/working/checkpoints` at the end of a stage. Packages: `requirements-cloud.txt` is installed under
+  constraints pinning the image's torch, and `open_clip_torch` with `--no-deps` (`requirements-cloud-nodeps.txt`).
 Notebooks made in the web UI are invisible to the API (no versions: `status`/`output` 404, rejected as
 inputs). To continue from one, create a dataset from its Output in the web UI and pass that dataset.

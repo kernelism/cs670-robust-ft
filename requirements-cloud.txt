@@ -1,10 +1,10 @@
 # Kaggle / Colab: keep the platform's preinstalled CUDA torch, torchvision, numpy,
 # pandas, pyarrow, scikit-learn and matplotlib (reinstalling them breaks the image or
 # costs minutes). Only pin what the pipeline needs that the images may lack or ship old.
+# The Kaggle notebook installs this file under constraints pinning the image's torch/torchvision/numpy,
+# so pip fails rather than replacing them (Kaggle image 2026-12: torch 2.11.0+cu130).
 timm==1.0.31
-# satellite round: open_clip (CLIP/SkyCLIP), einops (Prithvi). open_clip_torch 4.3.0 declares torch>=2.6 and
-# timm>=1.0.30: check the image's torch first so pip never replaces the preinstalled CUDA build.
-open_clip_torch==4.3.0
+# satellite round: open_clip's own deps (open_clip_torch itself is in requirements-cloud-nodeps.txt), einops (Prithvi)
 ftfy==6.3.1
 regex==2026.12.10
 einops==0.8.2

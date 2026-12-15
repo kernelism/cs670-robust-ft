@@ -116,3 +116,9 @@ def test_head_hash_depends_on_content_not_path(tmp_path):
     p3 = save_head(tmp_path / "c.pt", w + 1, b, backbone="test_vit")
     assert head_hash(p1) == head_hash(p2) != head_hash(p3)
     assert len(head_hash(p1)) == 16
+
+
+def test_weight_files_of_a_fixed_init_backbone_is_empty_and_never_downloads():
+    from rft.models import weight_files, weight_sha256
+
+    assert weight_files("test_vit") == {} and weight_files("test_open_clip") == {} and weight_sha256("test_satlas") == {}

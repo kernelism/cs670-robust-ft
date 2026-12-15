@@ -8,10 +8,13 @@ CLIP:   theta0 = pretrained backbone + zero-shot head file (or the LP head for t
 writes outputs/<run>/a<alpha>/{preds_<split>.parquet, run.json}; alphas already done are skipped.
 --ft_ckpt is the checkpoint the fine-tuned run was evaluated with: best.pt (keep=best) or final.pt (keep=last).
 The alpha grid is --alphas, else the config's wise_alphas (--config), else 0, 0.1, ..., 1.
+--deadline (absolute unix time): stop cleanly before an alpha that would end after it (estimated from the slowest
+alpha so far); a rerun picks up the remaining alphas.
 """
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 
 import torch
@@ -85,6 +88,7 @@ def main(argv=None):
     ap.add_argument("--num_workers", type=int)
     ap.add_argument("--num_classes", type=int, default=62)
     ap.add_argument("--device")
+    ap.add_argument("--deadline", type=float, help="absolute unix time; no alpha is started that would end after it")
     ap.add_argument("--allow_head_mismatch", action="store_true",
                     help="allow a theta1 that was not initialised from --lp_head (e.g. WiSE on plain FT)")
     a = ap.parse_args(argv)
@@ -112,15 +116,23 @@ def main(argv=None):
         raise SystemExit(f"feat_norm differs between theta0 ({fn0}) and theta1 ({fn1})")
     model = build_classifier(a.backbone, a.num_classes, pretrained=False, feat_norm=fn0)
     tf = eval_transform(a.backbone)
+    took = []
     for alpha in alphas:
         alpha = round(float(alpha), 4)
         run_dir = Path(a.out_dir) / a.run / f"a{alpha:.1f}"
         if all((run_dir / f"preds_{s}.parquet").exists() for s in a.eval_splits):
             print(f"alpha={alpha}: done, skipping")
             continue
+        if a.deadline and took and time.time() + max(took) > a.deadline:
+            left = [x for x in alphas if round(float(x), 4) >= alpha]
+            print(f"deadline: stopping before alpha={alpha} ({(a.deadline - time.time()) / 60:.1f} min left, an alpha "
+                  f"takes up to {max(took) / 60:.1f} min); rerun to do alphas {left}", flush=True)
+            return
         print(f"alpha={alpha}", flush=True)
+        t_alpha = time.time()
         model.load_state_dict(interpolate(theta0, theta1, alpha))
         predict(model, data_dir, run_dir, a.eval_splits, tf, device, a.batch_size, a.num_workers, meta=meta)
+        took.append(time.time() - t_alpha)
         info = dict(method=label, backbone=a.backbone, alpha=alpha, lp_head=a.lp_head, ft_ckpt=a.ft_ckpt,
                     theta0_head_hash=h0, theta1_init_head_hash=h1, head_mismatch_allowed=h1 != h0,
                     ft_method=ft_method, lr=ck.get("lr"), seed=ck.get("seed"),

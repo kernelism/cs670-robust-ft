@@ -142,6 +142,49 @@ def create_backbone(name: str, pretrained: bool = True) -> nn.Module:
     return m
 
 
+def weight_files(name: str) -> dict:
+    """{label: local path} of the cached files the pretrained weights of `name` were loaded from (call after
+    create_backbone(name, pretrained=True), which downloads them). Nothing is downloaded here; a file that is not
+    in the cache maps to None. clip_* text towers (rft.zeroshot) load from the same HF repo as the image tower."""
+    from huggingface_hub import try_to_load_from_cache
+
+    from . import backbones_ext as ext
+
+    spec, fam = BACKBONES[name], _family(name)
+    if spec.get("tiny") or "fixed_init_seed" in spec:
+        return {}
+    if fam == "timm":
+        repo = timm.models.get_pretrained_cfg(spec["timm_name"]).hf_hub_id
+        found = {}
+        for fn in ("model.safetensors", "pytorch_model.bin", "open_clip_model.safetensors",
+                   "open_clip_pytorch_model.bin"):   # timm's file; for CLIP also open_clip's (text tower)
+            p = try_to_load_from_cache(repo, fn)
+            if isinstance(p, str):
+                found[f"{repo}/{fn}"] = p
+        return found or {repo: None}
+    if fam == "satlas":
+        p = ext.cache_dir() / "satlas" / Path(ext.SATLAS_URL).name
+        return {ext.SATLAS_URL: str(p) if p.exists() else None}
+    if fam == "prithvi":
+        p = try_to_load_from_cache(ext.PRITHVI_REPO, ext.PRITHVI_FILE, revision=ext.PRITHVI_REVISION)
+        return {f"{ext.PRITHVI_REPO}@{ext.PRITHVI_REVISION}/{ext.PRITHVI_FILE}": p if isinstance(p, str) else None}
+    p = ext.cache_dir() / "skyclip_vitl14" / "skyclip_vitl14_state_dict.pt"
+    return {"skyclip slim state dict": str(p) if p.exists() else None}
+
+
+def weight_sha256(name: str) -> dict:
+    """{label: {'path', 'sha256'}} for weight_files(name); SkyCLIP also reports the deleted zip's sha256."""
+    from .backbones_ext import sha256_file
+
+    out = {}
+    for label, path in weight_files(name).items():
+        out[label] = dict(path=path, sha256=sha256_file(path) if path else None)
+        if path and label == "skyclip slim state dict":
+            out[label]["zip_sha256"] = torch.load(path, map_location="cpu", weights_only=False, mmap=True).get(
+                "zip_sha256")
+    return out
+
+
 def model_norm_stats(name: str):
     """Per-backbone (mean, std), read from backbone_spec (timm's pretrained data config for timm backbones)."""
     s = backbone_spec(name)

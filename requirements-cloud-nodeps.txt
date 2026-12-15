@@ -1,0 +1,5 @@
+# Installed with `pip install --no-deps -r requirements-cloud-nodeps.txt` (Kaggle notebook setup cell):
+# open_clip_torch 4.3.0 declares torch>=2.6 and timm>=1.0.30; --no-deps guarantees pip never swaps the image's
+# CUDA torch for a PyPI build. Its runtime deps (torch, torchvision, timm, huggingface_hub, safetensors, tqdm,
+# ftfy, regex) are the image's or in requirements-cloud.txt.
+open_clip_torch==4.3.0

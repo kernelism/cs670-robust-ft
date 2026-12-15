@@ -133,6 +133,7 @@ def test_wise_skips_unfinished_runs_and_fails_the_stage_after_the_others(monkeyp
 def test_launch_metadata_is_private_gpu_t4x2_with_code_and_resume_inputs(monkeypatch, tmp_path):
     monkeypatch.setattr(K, "RUNS_DIR", tmp_path)
     monkeypatch.setattr(K, "is_dataset", lambda ref: ref.endswith("-data"))
+    monkeypatch.setattr(K, "kernel_status", lambda ref: "COMPLETE")
     pushed = []
     monkeypatch.setattr(K, "push_kernel", lambda folder: pushed.append(folder))
     for resume, ds, ks in (("someone/cs670-run2", [], ["someone/cs670-run2"]),
@@ -191,7 +192,8 @@ def test_fetch_kernel_copies_results_but_not_checkpoints_data_or_code(tmp_path, 
 @pytest.mark.parametrize("name,keep", [
     ("outputs/ft_x/preds_test.parquet", True), ("outputs/ft_x/run.json", True), ("analysis/runs.csv", True),
     ("code/sweep_ft_x.log", True), ("outputs/benchmark_cuda.json", True), ("cs670-run3.log", True),
-    ("checkpoints/ft_x/best.pt", False), ("outputs/lp_x/head.pt", False), ("fmow/compact/metadata.parquet", False),
+    ("logs/ft_x.log", True), ("outputs/session0.json", True), ("outputs/weights/clip_vitl14.json", True),
+    ("checkpoints/ft_x/best.pt", False), ("checkpoints/ft_x/last.pt", False), ("outputs/lp_x/head.pt", False), ("fmow/compact/metadata.parquet", False),
     ("features/dinov2_vitb14/train.npy", False), ("code/rft/models.py", False), ("code/rft/sweep_x.log", False),
 ])
 def test_download_pattern(name, keep):
@@ -208,3 +210,126 @@ def test_code_upload_is_git_head_with_one_rft_package(tmp_path):
     meta = json.loads((tmp_path / "dataset-metadata.json").read_text())
     assert meta["id"] == K.CODE_DATASET
     assert sorted(p.name for p in tmp_path.iterdir()) == ["code.zip", "dataset-metadata.json"]
+
+
+
+# ----------------------------------------------------------------------------- satellite stages (dry run)
+SIX = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "clip_vitl14", "skyclip_vitl14")
+
+
+def _sat_cmds(monkeypatch, *argv):
+    """kaggle_api's own --dry-run preview of the generated notebook; returns the recorded shell commands."""
+    a = _launch_args(*argv)
+    nb = make_notebooks.kaggle_notebook(K.launch_params(a))
+    return K.preview_commands(nb)
+
+
+def _by(cmds, *subs):
+    return [c for c in cmds if all(x in c for x in subs)]
+
+
+def test_session0_dry_run_smokes_all_six_on_both_gpus_and_merges(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "session0")
+    smoke = _by(cmds, "scripts/smoke_backbones.py", "--device cuda")
+    assert len(smoke) == 2 and {c.split()[0] for c in smoke} == {"CUDA_VISIBLE_DEVICES=0", "CUDA_VISIBLE_DEVICES=1"}
+    keys = [k for c in smoke for k in c.split("--keys ")[1].split(" --")[0].split()]
+    assert sorted(keys) == sorted(SIX)
+    assert all("--micro 32 16" in c and "--steps 20" in c for c in smoke)
+    merge = _by(cmds, "--merge")
+    assert len(merge) == 1 and merge[0].endswith("--out /kaggle/working/outputs/session0.json")
+
+
+def test_satA_dry_run_commands(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satA")
+    four = ("dinov3_vitl16_sat", "dinov3_vitl16_web", "satlas_swinv2b", "prithvi_eo2_300m")
+    for k in four:
+        assert len(_by(cmds, f"rft.features --backbone {k} ", "--out <SCRATCH>/features/")) == 1
+        lp = _by(cmds, "rft.linear_probe", f"--backbone {k} ")
+        assert len(lp) == 1 and f"--config configs/{k}.yaml" in lp[0]
+        ft = _by(cmds, f"rft.sweep configs/{k}.yaml --method ft ")
+        assert len(ft) == 1 and "--ckpt_dir <SCRATCH>/checkpoints" in ft[0] and "--deadline" in ft[0]
+    for k in four[:3]:
+        assert len(_by(cmds, f"rft.sweep configs/{k}.yaml --method lpft ")) == 1
+        w = _by(cmds, "rft.wise", f"--backbone {k} ")
+        assert len(w) == 1 and f"--config configs/{k}.yaml" in w[0]
+        assert f"--lp_head /kaggle/working/outputs/lp_{k}/head.pt" in w[0]
+        assert f"--ft_ckpt <SCRATCH>/checkpoints/lpft_{k}_lr3e-05_s0/final.pt" in w[0] and "best.pt" not in w[0]
+    assert not _by(cmds, "configs/prithvi_eo2_300m.yaml --method lpft") and not _by(cmds, "rft.wise", "prithvi")
+    assert not _by(cmds, "clip")
+    # wilds_eval on every finished run: 4 LP + 4 FT + 3 LP-FT + 3 WiSE (all alphas of each)
+    ev = _by(cmds, "rft.wilds_eval")
+    assert len(ev) == 14
+    wise_ev = [c for c in ev if "/wise_" in c]
+    assert len(wise_ev) == 3 and all(c.count("/a") == 7 for c in wise_ev)
+
+
+@pytest.mark.parametrize("robust", ["lpft", "wise"])
+def test_satB_dry_run_commands(monkeypatch, robust):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satB", "--sat-robust", robust)
+    for k in ("clip_vitl14", "skyclip_vitl14"):
+        assert len(_by(cmds, f"rft.zeroshot --backbone {k} --out /kaggle/working/outputs/zeroshot_{k}/head.pt")) == 1
+        assert len(_by(cmds, f"rft.evaluate --backbone {k} --run zeroshot_{k} ")) == 1
+        lp = _by(cmds, "rft.linear_probe", f"--backbone {k} ")
+        assert len(lp) == 1 and f"--config configs/{k}.yaml" in lp[0]
+    # SkyCLIP: features, LP, zero-shot only
+    assert not _by(cmds, "rft.sweep configs/skyclip_vitl14.yaml") and not _by(cmds, "rft.wise", "skyclip")
+    # CLIP-L: ft (random head), ft_zs, lpft, WiSE from the LP head and wise_zs from the zero-shot head
+    for m in ("ft", "ft_zs", "lpft"):
+        assert len(_by(cmds, f"rft.sweep configs/clip_vitl14.yaml --method {m} --seeds 0 ")) == 1
+    w = _by(cmds, "rft.wise", "--backbone clip_vitl14 ")
+    assert len(w) == 2
+    assert _by(w, "--lp_head /kaggle/working/outputs/lp_clip_vitl14/head.pt",
+               "--ft_ckpt <SCRATCH>/checkpoints/lpft_clip_vitl14_lr3e-05_s0/final.pt")
+    assert _by(w, "--lp_head /kaggle/working/outputs/zeroshot_clip_vitl14/head.pt",
+               "--ft_ckpt <SCRATCH>/checkpoints/ft_zs_clip_vitl14_lr3e-05_s0/final.pt")
+    # DINOv3-sat seeds 1-2: FT + the chosen robust variant (lpft; wise = lpft + WiSE on it)
+    for seed in (1, 2):
+        assert len(_by(cmds, f"configs/dinov3_vitl16_sat.yaml --method ft --seeds {seed} ")) == 1
+        assert len(_by(cmds, f"configs/dinov3_vitl16_sat.yaml --method lpft --seeds {seed} ")) == 1
+        ws = _by(cmds, "rft.wise", f"lpft_dinov3_vitl16_sat_lr3e-05_s{seed}/final.pt")
+        assert len(ws) == (1 if robust == "wise" else 0)
+    assert not _by(cmds, "dinov3_vitl16_sat.yaml --method ft --seeds 0") and not _by(cmds, "rft.features", "dinov3")
+    assert not _by(cmds, "best.pt")
+
+
+def test_satB_full_treatment_list_is_a_parameter(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satB", "--sat-robust", "lpft", "--clip-full", "clip_vitl14",
+                     "skyclip_vitl14")
+    assert len(_by(cmds, "rft.sweep configs/skyclip_vitl14.yaml")) == 3 and len(_by(cmds, "rft.wise", "skyclip")) == 2
+
+
+def test_satC_dry_run_is_the_reweighted_ft_on_the_chosen_backbone(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satC", "--africa-backbone", "satlas_swinv2b")
+    ft = _by(cmds, "rft.sweep")
+    assert len(ft) == 1 and ft[0].split("CUDA_VISIBLE_DEVICES=0 ")[1].startswith(
+        "python -m rft.sweep configs/satlas_swinv2b.yaml --method ft ")
+    assert " -- " in ft[0] and "--loss_weights region_class" in ft[0].split(" -- ")[1]
+    assert _by(cmds, "rft.wilds_eval", "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0_rwrc")
+
+
+def test_satellite_stage_parameters_are_required_and_budget_defaults(monkeypatch):
+    with pytest.raises(SystemExit, match="sat-robust"):
+        K.launch_params(_launch_args("--stages", "satB"))
+    with pytest.raises(SystemExit, match="africa-backbone"):
+        K.launch_params(_launch_args("--stages", "satC"))
+    p = K.launch_params(_launch_args("--stages", "satB", "--sat-robust", "wise"))
+    assert p["MAX_HOURS"] == 11.5 and p["SAT_ROBUST"] == "wise" and "AFRICA_BACKBONE" not in p
+    assert K.launch_params(_launch_args("--stages", "ft"))["MAX_HOURS"] == 11
+    assert K.launch_params(_launch_args("--stages", "satA", "--max-hours", "10"))["MAX_HOURS"] == 10
+
+
+def test_launch_attaches_data_and_refuses_an_incomplete_resume_source(monkeypatch, tmp_path):
+    monkeypatch.setattr(K, "RUNS_DIR", tmp_path)
+    monkeypatch.setattr(K, "is_dataset", lambda ref: False)
+    monkeypatch.setattr(K, "push_kernel", lambda folder: None)
+    states = {"someone/cs670-sata": "ERROR"}
+    monkeypatch.setattr(K, "kernel_status", lambda ref: states[ref])
+    a = _launch_args("--stages", "satB", "--sat-robust", "lpft", "--resume-from", "someone/cs670-sata",
+                     "--data", "someone/cs670-run2")
+    a.dry_run = False
+    with pytest.raises(SystemExit, match="not COMPLETE"):
+        K.cmd_launch(a)
+    states["someone/cs670-sata"] = "COMPLETE"
+    K.cmd_launch(a)
+    meta = json.loads((tmp_path / "_kernels" / "cs670-test" / "kernel-metadata.json").read_text())
+    assert meta["kernel_sources"] == ["someone/cs670-sata", "someone/cs670-run2"]

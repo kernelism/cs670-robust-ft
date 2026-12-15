@@ -13,6 +13,10 @@
       pushes a private GPU T4 x2 kernel (internet on) running notebooks/kaggle.ipynb with those parameters
       (built by scripts/make_notebooks.py, the one source of the stage commands); --dry-run writes the
       kernel folder and prints the commands without pushing.
+  python scripts/kaggle_api.py launch --name cs670-sat0 --stages session0 --data owner/cs670-run2 [--dry-run]
+  python scripts/kaggle_api.py launch --name cs670-satb --stages satB --resume-from owner/cs670-sata \\
+      --data owner/cs670-run2 --sat-robust wise
+      satellite stages (rft/kaggle_stages.py); --resume-from must be a COMPLETE kernel version.
   python scripts/kaggle_api.py status cs670-run3
   python scripts/kaggle_api.py download cs670-run3 --name run3      # skips checkpoints/*.pt/data unless --all
 
@@ -47,6 +51,9 @@ EXCLUDE_DIRS = ("checkpoints", "fmow", "features", "code")   # code/ except its 
 # matches the output files worth downloading: everything except the above and *.pt
 KEEP_PATTERN = r"^(?!(?:checkpoints|fmow|features)/)(?!code/(?!sweep_[^/]*\.log$))(?!.*\.pt$)"
 DONE = {"COMPLETE"}
+SAT_STAGES = ("session0", "satA", "satB", "satC")   # rft/kaggle_stages.py
+SAT_MAX_HOURS = 11.5                               # default budget of a satellite-stage commit (Kaggle stops at 12 h)
+STAGE_CHOICES = ["benchmark", "features", "lp", "ft", "lpft", "ft_zs", "seeds", "wise", "analysis", *SAT_STAGES]
 FAILED = {"ERROR", "CANCEL_REQUESTED", "CANCEL_ACKNOWLEDGED"}
 
 
@@ -302,8 +309,20 @@ def launch_params(a):
         raise SystemExit("the seeds stage needs --best-lr, e.g. ft=3e-5,lpft=1e-5 (from analysis/selected.csv)")
     if "wise" in a.stages and not wise:
         raise SystemExit("the wise stage needs --wise-runs or --wise-seeds")
-    p = dict(STAGES=list(a.stages), BACKBONE=a.backbone, TRAIN_SUBSET=subset, MAX_HOURS=a.max_hours,
+    sat = [s for s in a.stages if s in SAT_STAGES]
+    if "satB" in a.stages and a.sat_robust not in ("lpft", "wise"):
+        raise SystemExit("satB needs --sat-robust lpft|wise (DINOv3-sat's id_val-selected robust variant from satA)")
+    if "satC" in a.stages and not a.africa_backbone:
+        raise SystemExit("satC needs --africa-backbone <key> (the best OOD-test backbone of satA/satB)")
+    max_hours = a.max_hours if a.max_hours is not None else (SAT_MAX_HOURS if sat else 11)
+    p = dict(STAGES=list(a.stages), BACKBONE=a.backbone, TRAIN_SUBSET=subset, MAX_HOURS=max_hours,
              RESUME_FROM=a.resume_from, EXTRA=a.extra)
+    if a.sat_robust:
+        p["SAT_ROBUST"] = a.sat_robust
+    if a.africa_backbone:
+        p["AFRICA_BACKBONE"] = a.africa_backbone
+    if a.clip_full is not None:
+        p["CLIP_FULL"] = list(a.clip_full)
     if a.grid_index is not None:
         p["GRID_INDEX"] = list(a.grid_index)
     if a.seeds is not None:
@@ -320,7 +339,8 @@ def preview_commands(nb):
     cells = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
     setup = cells[0]
     ns = dict(DATA="<DATA>", OUT="/kaggle/working/outputs", CKPT="/kaggle/working/checkpoints",
-              FEAT="/kaggle/working/features", WORK="/nonexistent-kaggle-working")
+              FEAT="/kaggle/working/features", WORK="/kaggle/working", SCRATCH="<SCRATCH>",
+              DRY_RUN=True)   # satellite stages: plan every job as if each succeeds, touch no files
     for line in setup.splitlines():
         if re.match(r"^(MAX_HOURS|RESUME_FROM) = ", line):
             exec(line, ns)
@@ -345,11 +365,23 @@ def preview_commands(nb):
     return cmds
 
 
+def check_resume_complete(ks):
+    """A kernel output to resume from must be a COMPLETE version (a failed/cancelled one may hold half-written
+    files); datasets are taken as they are."""
+    for ref in ks:
+        st = kernel_status(ref)
+        if st not in DONE:
+            raise SystemExit(f"--resume-from {ref} is {st}, not COMPLETE; pass --allow-incomplete-resume to use it")
+
+
 def cmd_launch(a):
     slug = check_slug(a.name)
     params = launch_params(a)
     nb = make_notebooks.kaggle_notebook(params)
     ds, ks = sources(a.resume_from) if a.resume_from else ([], [])
+    if a.data:   # the compact data (e.g. the output of the version that built it), mounted read-only
+        dds, dks = sources(a.data)
+        ds, ks = ds + [x for x in dds if x not in ds], ks + [x for x in dks if x not in ks]
     meta = kernel_metadata(slug, f"{slug}.ipynb", "notebook", gpu=True, dataset_sources=[CODE_DATASET, *ds],
                            kernel_sources=ks)
     folder = write_kernel(slug, {f"{slug}.ipynb": json.dumps(nb, indent=1) + "\n"}, meta)
@@ -358,10 +390,13 @@ def cmd_launch(a):
         print(f"  {k} = {v!r}")
     print(f"kernel folder: {folder}")
     if a.dry_run:
-        print("\ncommands the stage cell would run (no data, so wise shows its run.json check):")
+        print("\ncommands the stage cell would run (no files here: the wise stage shows its run.json check; satellite "
+              "stages list every job as if each succeeds):")
         preview_commands(nb)
         print("\ndry run: nothing pushed")
         return
+    if a.resume_from and not a.allow_incomplete_resume:
+        check_resume_complete([r for r in ks if r == a.resume_from])
     push_kernel(folder)
     print("kernel:", kernel_url(kernel_ref(slug)))
 
@@ -461,10 +496,18 @@ def main(argv=None):
 
     p = sp.add_parser("launch", help="push a GPU T4 x2 kernel running notebooks/kaggle.ipynb's stages")
     p.add_argument("--name", required=True, help=f"kernel slug, starting with {SLUG_PREFIX!r}")
-    p.add_argument("--stages", nargs="+", required=True,
-                   choices=["benchmark", "features", "lp", "ft", "lpft", "ft_zs", "seeds", "wise", "analysis"])
-    p.add_argument("--resume-from", help="owner/slug of an API-made kernel (its latest output) or a dataset, "
-                   "attached and resumed")
+    p.add_argument("--stages", nargs="+", required=True, choices=STAGE_CHOICES)
+    p.add_argument("--resume-from", help="owner/slug of an API-made kernel (its latest output, which must be "
+                   "COMPLETE) or a dataset, attached and resumed")
+    p.add_argument("--allow-incomplete-resume", action="store_true", help="resume from a kernel that is not COMPLETE")
+    p.add_argument("--data", help="owner/slug holding the compact data (e.g. the kernel that built it), attached "
+                   "read-only; without it (and without data in --resume-from) the notebook builds the data")
+    p.add_argument("--sat-robust", choices=["lpft", "wise"],
+                   help="satB: DINOv3-sat's id_val-selected robust variant, run for seeds 1-2 next to FT")
+    p.add_argument("--africa-backbone", choices=["dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b",
+                                                 "prithvi_eo2_300m", "clip_vitl14", "skyclip_vitl14"],
+                   help="satC: backbone of the Africa region x class reweighted FT")
+    p.add_argument("--clip-full", nargs="+", help="satB: CLIP keys that get FT/ft_zs/LP-FT/WiSE (default clip_vitl14)")
     p.add_argument("--backbone", default="dinov2_vitb14", choices=["dinov2_vitb14", "clip_vitb16"])
     p.add_argument("--train-subset", default="40000", help="N, or none for full train")
     p.add_argument("--best-lr", help="seeds stage (and --wise-seeds): e.g. ft=3e-5,lpft=1e-5")
@@ -472,7 +515,7 @@ def main(argv=None):
     p.add_argument("--grid-index", type=int, nargs="+", help="ft/lpft stages: lr grid indices (default 0 1 2)")
     p.add_argument("--wise-runs", nargs="+", help="LP-FT run names, one WiSE run each")
     p.add_argument("--wise-seeds", type=int, nargs="+", help="LP-FT seeds at --best-lr lpft=..., one WiSE run each")
-    p.add_argument("--max-hours", type=float, default=11)
+    p.add_argument("--max-hours", type=float, help=f"commit budget (default 11; {SAT_MAX_HOURS} with satellite stages)")
     p.add_argument("--extra", default="", help="extra finetune flags")
     p.add_argument("--dry-run", action="store_true", help="write the kernel folder and preview; do not push")
     p.set_defaults(fn=cmd_launch)

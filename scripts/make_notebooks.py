@@ -29,7 +29,7 @@ def notebook(cells, accelerator):
 
 STAGES = '''
 # ---- stages run in order, stopping on the first failure (a single string also works) -----
-# valid: benchmark | features | lp | ft | lpft | ft_zs | seeds | wise | analysis
+# valid: benchmark | features | lp | ft | lpft | ft_zs | seeds | wise | analysis__SAT_VALID__
 STAGES = ["features", "lp", "benchmark"]
 BACKBONE = "dinov2_vitb14"          # dinov2_vitb14 | clip_vitb16
 TRAIN_SUBSET = 40000                # None = full train (76,863); BUDGET.md recommends 40000
@@ -40,7 +40,23 @@ SEEDS = [1, 2]                      # seeds stage
 WISE_RUN = None                     # wise stage: an LP-FT run name or a list (one per seed),
                                     #   e.g. "lpft_dinov2_vitb14_lr1e-05_s0_n40000"
 EXTRA = ""                          # extra finetune flags, e.g. "--grad_checkpointing --batch_size 16"
+__SAT_PARAMS__'''
+
+SAT_VALID = '''
+# satellite round (rft/kaggle_stages.py; full train, configs/<key>.yaml, BACKBONE/TRAIN_SUBSET/GRID_INDEX unused):
+#   session0 | satA | satB | satC'''
+
+SAT_PARAMS = '''SAT_ROBUST = None                   # satB: "lpft" | "wise", DINOv3-sat's id_val-selected robust variant (seeds 1-2)
+AFRICA_BACKBONE = None              # satC: backbone key for the Africa region x class reweighted FT (chosen by hand)
+CLIP_FULL = ["clip_vitl14"]         # satB: CLIP keys that also get FT, ft_zs, LP-FT, WiSE, wise_zs (the others:
+                                    #   features, LP, zero-shot only)
 '''
+
+
+def stages_cell(sat):
+    return (STAGES.replace("__SAT_VALID__", SAT_VALID if sat else "")
+            .replace("__SAT_PARAMS__", SAT_PARAMS if sat else ""))
+
 
 
 # where Kaggle mounts an attached input; shared with scripts/kaggle_api.py's fetch kernel
@@ -60,13 +76,18 @@ def resolve_input(ref, root="/kaggle/input"):
 '''
 
 
-def stage_cell(gpus_flag, disk_dir):
+def stage_cell(gpus_flag, disk_dir, sat=False):
     return '''
 import json, os, subprocess, sys, time
-VALID = ("benchmark", "features", "lp", "ft", "lpft", "ft_zs", "seeds", "wise", "analysis")
+SAT_STAGES = __SAT_STAGES__
+VALID = ("benchmark", "features", "lp", "ft", "lpft", "ft_zs", "seeds", "wise", "analysis") + SAT_STAGES
 stages = [STAGES] if isinstance(STAGES, str) else list(STAGES)
 if any(s not in VALID for s in stages):
     raise SystemExit(f"unknown stage in {stages}; valid: {' | '.join(VALID)}")
+if any(s in SAT_STAGES for s in stages):   # bad satellite parameters stop the commit before anything runs
+    from rft import kaggle_stages
+    kaggle_stages.validate(stages, globals().get("SAT_ROBUST"), globals().get("AFRICA_BACKBONE"),
+                           tuple(globals().get("CLIP_FULL") or ()))
 T_START = globals().get("T0") or time.time()   # MAX_HOURS budgets everything since T0 (setup cell)
 DEADLINE = T_START + MAX_HOURS * 3600 if MAX_HOURS else None   # one absolute deadline for the whole commit
 MIN_HOURS = 0.25                               # skip remaining stages when less than this is left
@@ -142,6 +163,14 @@ def run_stage(STAGE):
             raise SystemExit(f"wise skipped LP-FT runs that are not done: {', '.join(unfinished)}")
     elif STAGE == "analysis":
         sh(f"python -m rft.analysis --outputs {OUT} --data_dir {DATA} --out {OUT}/../analysis")
+    elif STAGE in SAT_STAGES:  # rft/kaggle_stages.py: job graph over both GPUs; checkpoints/features on SCRATCH
+        from rft import kaggle_stages
+        scratch = globals().get("SCRATCH") or WORK
+        kaggle_stages.run_stage(STAGE, kaggle_stages.Ctx(
+            data=DATA, out=OUT, work=WORK, ckpt=f"{scratch}/checkpoints", feat=f"{scratch}/features",
+            logs=f"{WORK}/logs", deadline=DEADLINE, extra=EXTRA, robust=globals().get("SAT_ROBUST"),
+            africa=globals().get("AFRICA_BACKBONE"), clip_full=tuple(globals().get("CLIP_FULL") or ()),
+            gpus=__SAT_GPUS__, dry_run=bool(globals().get("DRY_RUN"))))
 
 results, error = {}, None
 for i, stage in enumerate(stages):
@@ -176,7 +205,9 @@ if os.path.exists(runs_csv):
     print(pd.read_csv(runs_csv).to_string(index=False))
 if error:
     raise SystemExit(f"stopped after a failed stage: {error}")
-'''.replace("__GPUS__", gpus_flag).replace("__DISK__", disk_dir)
+'''.replace("__GPUS__", gpus_flag).replace("__DISK__", disk_dir).replace(
+        "__SAT_STAGES__", '("session0", "satA", "satB", "satC")' if sat else "()").replace(
+        "__SAT_GPUS__", '("0", "1")')
 
 
 # ------------------------------------------------------------------------------- Colab
@@ -267,7 +298,7 @@ Order: `benchmark` (once) -> `features` -> `lp` (both cheap; can also run on the
 (seed 0 over the lr grid) -> `analysis` (pick lr on id_val) -> `seeds` -> `wise` (per LP-FT seed) -> `analysis`.
 `STAGES` in the cell above run in order, stopping on the first failure. A Colab T4 runs one job at a time.
 '''),
-    code(STAGES),
+    code(stages_cell(sat=False)),
     code(stage_cell("", "None")),
 ]
 
@@ -300,6 +331,12 @@ table (done / stopped-at-deadline / deferred / failed) and fails the stage if an
 **Version chain:** v1 builds the data and runs `features`, `lp`, `benchmark` (the default `STAGES`).
 Every later version attaches the previous version's output as an input, sets `RESUME_FROM` to it, and
 sets `STAGES` to the next stages.
+
+**Satellite round** (`session0`, `satA`, `satB`, `satC`; `rft/kaggle_stages.py`): each stage is a job graph
+scheduled one job per GPU under the same deadline; weight caches, checkpoints and features live on `SCRATCH`
+(not saved), and at the end only the checkpoints a later version needs (unfinished runs' `last.pt`, `final.pt`
+of runs whose WiSE has not run) are copied to `/kaggle/working/checkpoints`. Chain: `session0` alone; `satA`
+(data attached); `satB` and `satC` resume from the previous complete satellite version.
 '''),
     code('''
 import time
@@ -322,8 +359,48 @@ shutil.rmtree(CODE, ignore_errors=True)
 shutil.copytree(src, CODE)
 open(f"{CODE}/.notebook_copy", "w").close()
 %cd {CODE}
-!pip -q install -r requirements-cloud.txt
-!python -c "import torch, timm; print('torch', torch.__version__, 'timm', timm.__version__, 'gpus', torch.cuda.device_count())"
+
+# ---- scratch disk, NOT saved (Kaggle saves only /kaggle/working, max 20 GB): weight caches + the satellite
+# stages' checkpoints and features. The largest of these candidates wins.
+def pick_scratch():
+    best = None
+    for d in ("/kaggle/temp", "/kaggle/tmp", "/tmp"):
+        try:
+            os.makedirs(d, exist_ok=True)
+            free = shutil.disk_usage(d).free
+        except OSError:
+            continue
+        print(f"scratch candidate {d}: {free / 1e9:.0f} GB free")
+        if best is None or free > best[1]:
+            best = (d, free)
+    return f"{best[0]}/rft"
+SCRATCH = pick_scratch()
+os.makedirs(SCRATCH, exist_ok=True)
+os.environ["RFT_CACHE_DIR"] = f"{SCRATCH}/cache"   # Satlas weights, SkyCLIP (4.5 GB zip -> slim state dict)
+os.environ["HF_HOME"] = f"{SCRATCH}/hf"            # timm / open_clip / Prithvi downloads
+os.environ["TORCH_HOME"] = f"{SCRATCH}/torch"
+print(f"SCRATCH = {SCRATCH}; {WORK}: {shutil.disk_usage(WORK).free / 1e9:.0f} GB free")
+
+# ---- packages: never replace the image's CUDA torch. requirements-cloud.txt is installed under constraints
+# pinning the image's torch/torchvision/numpy (pip fails instead of swapping them); open_clip_torch declares
+# torch>=2.6, so it is installed with --no-deps (its other deps are in requirements-cloud.txt).
+import importlib.metadata as md
+pins = []
+for p in ("torch", "torchvision", "torchaudio", "numpy"):
+    try:
+        pins.append(f"{p}=={md.version(p)}")
+    except md.PackageNotFoundError:
+        pass
+TORCH_BEFORE = md.version("torch")
+open("/tmp/rft_constraints.txt", "w").write("\\n".join(pins) + "\\n")
+print("constraints:", pins)
+!pip -q install -r requirements-cloud.txt -c /tmp/rft_constraints.txt
+!pip -q install --no-deps -r requirements-cloud-nodeps.txt
+assert md.version("torch") == TORCH_BEFORE, f"pip replaced torch {TORCH_BEFORE} with {md.version('torch')}"
+from packaging.version import Version
+if Version(TORCH_BEFORE.split("+")[0]) < Version("2.6"):
+    print(f"!!! torch {TORCH_BEFORE} < 2.6, which open_clip_torch 4.3.0 declares: session0 shows whether CLIP/SkyCLIP work")
+!python -c "import torch, timm, open_clip; print('torch', torch.__version__, 'timm', timm.__version__, 'open_clip', open_clip.__version__, 'gpus', torch.cuda.device_count())"
 
 if RESUME_FROM:
     RESUME_FROM = resolve_input(RESUME_FROM)
@@ -357,14 +434,14 @@ print("DATA =", DATA)
 import pandas as pd
 print(pd.read_parquet(f"{DATA}/metadata.parquet").split.value_counts())
 '''),
-    code(STAGES),
-    code(stage_cell("--gpus 0,1", "WORK")),
+    code(stages_cell(sat=True)),
+    code(stage_cell("--gpus 0,1", "WORK", sat=True)),
 ]
 
 
 # parameters a scripted Kaggle run may set (scripts/kaggle_api.py launch); each is one `NAME = ...` line above
 PARAMS = ("STAGES", "BACKBONE", "TRAIN_SUBSET", "GRID_INDEX", "BEST_LR", "SEEDS", "WISE_RUN", "EXTRA",
-          "MAX_HOURS", "RESUME_FROM")
+          "MAX_HOURS", "RESUME_FROM", "SAT_ROBUST", "AFRICA_BACKBONE", "CLIP_FULL")
 
 
 def kaggle_notebook(params):
