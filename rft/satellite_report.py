@@ -69,7 +69,7 @@ def wilds_run_metrics(summary: pd.DataFrame, meta, cache: A.PredCache, tol: floa
             d = cache.get(r.dir, split)
             if d is None:
                 continue
-            res = W.evaluate(d[["idx", "y", "pred"]], meta)
+            res = W.evaluate(d[["idx", "y", "pred"]], meta, split=split)  # refuses partial splits
             rows.append(dict(run=r.run, split=split, acc_avg=res["acc_avg"], acc_worst_region=res["acc_worst_region"],
                              worst_region_name=W.worst_region_name(res), acc_worst_year=res["acc_worst_year"]))
             if split == "test" and abs(res["acc_worst_region"] - r.worst_region_ood) > tol:
@@ -78,9 +78,11 @@ def wilds_run_metrics(summary: pd.DataFrame, meta, cache: A.PredCache, tol: floa
     return pd.DataFrame(rows)
 
 
-def selected_wilds(selected: pd.DataFrame, wruns: pd.DataFrame) -> pd.DataFrame:
-    """Plain-labelled selected rows (rft.analysis), with official metrics as seed mean/std over the chosen runs."""
+def selected_wilds(selected: pd.DataFrame, wruns: pd.DataFrame, summary: pd.DataFrame) -> pd.DataFrame:
+    """Plain-labelled selected rows (rft.analysis), with official metrics as seed mean/std over the chosen runs.
+    id_val_avg_seed0 = id_val acc of the lowest-seed chosen run (the selection signal, as in analysis._pick_lr)."""
     w = wruns.set_index(["run", "split"])
+    seed_of = summary.set_index("run").seed
     plain = selected[~selected.method.str.contains(r"\[", regex=True)]
     rows = []
     for r in plain.itertuples():
@@ -94,6 +96,9 @@ def selected_wilds(selected: pd.DataFrame, wruns: pd.DataFrame) -> pd.DataFrame:
             v = np.array([100 * w.loc[(x, split), col] for x in runs if (x, split) in w.index])
             out[name] = float(v.mean()) if len(v) else np.nan
             out[f"{name}_std"] = float(v.std(ddof=1)) if len(v) > 1 else np.nan
+        first = min(runs, key=lambda x: seed_of[x])
+        out["selected_on_seed"] = int(seed_of[first])
+        out["id_val_avg_seed0"] = 100 * w.loc[(first, "id_val"), "acc_avg"] if (first, "id_val") in w.index else np.nan
         names = [w.loc[(x, "test"), "worst_region_name"] for x in runs if (x, "test") in w.index]
         out["worst_region_name"] = "/".join(sorted(set(names)))
         rows.append(out)
@@ -106,28 +111,38 @@ def main_scatter(sel: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for bb, g in full.groupby("backbone", sort=False):
         m = g.set_index("method")
-        if "lp" not in m.index or "ft" not in m.index or not any(x in m.index for x in ROBUST):
+        missing = [lab for x, lab in (("lp", "LP"), ("ft", "FT")) if x not in m.index]
+        if not any(x in m.index for x in ROBUST):
+            missing.append("LP-FT/WiSE")
+        if missing:  # listed in the CSV, the figure note and stdout; never dropped silently
+            rows.append(dict(backbone=bb, label=LB.BACKBONE_LABELS.get(bb, bb), family=family(bb),
+                             old_recipe=bb in LB.OLD_RECIPE_BACKBONES, skipped="no " + ", ".join(missing)))
             continue
         cands = [x for x in ROBUST if x in m.index]
-        best = max(cands, key=lambda x: (m.loc[x, "id_val_avg"], -cands.index(x)))  # ties -> LP-FT
+        # chosen on the lowest-seed id_val (same rule as analysis._pick_lr), so seed counts cannot tilt it
+        best = max(cands, key=lambda x: (m.loc[x, "id_val_avg_seed0"], -cands.index(x)))  # ties -> LP-FT
         lp, ft, rb = m.loc["lp"], m.loc["ft"], m.loc[best]
         rows.append(dict(
             backbone=bb, label=LB.BACKBONE_LABELS.get(bb, bb), family=family(bb),
-            old_recipe=bb in LB.OLD_RECIPE_BACKBONES,
+            old_recipe=bb in LB.OLD_RECIPE_BACKBONES, skipped="",
             lp_ood_avg=lp.ood_avg, lp_worst_region=lp.worst_region, ft_ood_avg=ft.ood_avg,
             ft_worst_region=ft.worst_region, ft_n_seeds=int(ft.n_seeds),
             robust_method=best, robust_alpha=rb.alpha, robust_n_seeds=int(rb.n_seeds),
-            robust_id_val_avg=rb.id_val_avg, robust_ood_avg=rb.ood_avg, robust_worst_region=rb.worst_region,
+            robust_id_val_avg_seed0=rb.id_val_avg_seed0, robust_id_val_avg=rb.id_val_avg, robust_ood_avg=rb.ood_avg, robust_worst_region=rb.worst_region,
             gain_ood_avg=rb.ood_avg - ft.ood_avg, gain_worst_region=rb.worst_region - ft.worst_region,
             **{f"gain_ood_avg_{x}": m.loc[x, "ood_avg"] - ft.ood_avg for x in cands},
             gain_ood_avg_max_on_test=max(m.loc[x, "ood_avg"] for x in cands) - ft.ood_avg))
-    return pd.DataFrame(rows)
+    sc = pd.DataFrame(rows)
+    if not sc.empty:
+        sc["skipped"] = sc["skipped"].fillna("")
+    return sc
 
 
-def fig_main(sc: pd.DataFrame, out: Path):
+def fig_main(sc_all: pd.DataFrame, out: Path):
     from matplotlib.lines import Line2D
 
     from .cross_backbone import INK, INK2, _plt, _save
+    sc = sc_all[sc_all.skipped == ""]
     plt = _plt()
     fig, axes = plt.subplots(1, 2, figsize=(12.0, 5.0))
     panels = (("lp_ood_avg", "gain_ood_avg", "LP OOD test accuracy (%)", "OOD test acc: robust FT − FT (pts; 0 = no gain)",
@@ -160,8 +175,12 @@ def fig_main(sc: pd.DataFrame, out: Path):
     fig.suptitle("Frozen-feature quality vs robust fine-tuning gain, one point per backbone", x=0.01, y=0.99,
                  ha="left", fontsize=13, color=INK)
     fig.legend(handles=handles, loc="upper left", ncol=len(handles), bbox_to_anchor=(0.0, 0.94))
-    fig.text(0.01, -0.03, "Robust FT = LP-FT or WiSE-FT (α on ID val), whichever has the higher ID val accuracy; "
-             "FT = seed mean. Official WILDS evaluator.", fontsize=9, color=INK2)
+    note = ("Robust FT = LP-FT or WiSE-FT (α on ID val), whichever has the higher seed-0 ID val accuracy; "
+            "values are seed means. Official WILDS evaluator.")
+    skipped = sc_all[sc_all.skipped != ""]
+    if len(skipped):
+        note += "\nNot plotted: " + "; ".join(f"{r.label} ({r.skipped})" for r in skipped.itertuples()) + "."
+    fig.text(0.01, -0.03, note, fontsize=9, color=INK2, va="top")
     fig.tight_layout(rect=(0, 0, 1, 0.9))
     _save(fig, out, "fig_pretrain_vs_gain")
     plt.close(fig)
@@ -186,7 +205,7 @@ def sur_pow_rates(test_df: pd.DataFrame, classes) -> dict | None:
 def africa_table(sel: pd.DataFrame, summary: pd.DataFrame, cache: A.PredCache, classes) -> pd.DataFrame:
     dirs = summary.set_index("run").dir
     rows = []
-    for r in sel.itertuples():
+    for r in sel[(sel.train_subset == 0) & (sel.lora_rank == 0)].itertuples():  # same settings as the leaderboard
         per = [sur_pow_rates(cache.get(dirs[x], "test"), classes) for x in r.chosen_runs.split(";")
                if cache.get(dirs[x], "test") is not None]
         per = [p for p in per if p is not None]
@@ -203,6 +222,15 @@ def africa_table(sel: pd.DataFrame, summary: pd.DataFrame, cache: A.PredCache, c
 
 
 # ------------------------------------------------------------------------------- main
+NO_ROUND = ("lr",)
+
+
+def _round(df: pd.DataFrame, nd: int = 4) -> pd.DataFrame:
+    """Round metric columns only; lr (3e-5) and other tiny hyperparameters keep full precision."""
+    cols = [c for c in df.columns if c not in NO_ROUND and pd.api.types.is_float_dtype(df[c])]
+    return df.round({c: nd for c in cols})
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--outputs", action="append", required=True)
@@ -224,29 +252,33 @@ def main(argv=None):
     selected = A.select(summary)
     wruns = wilds_run_metrics(summary, meta, cache)
     wruns.to_csv(out / "wilds_eval_runs.csv", index=False)
-    sel = selected_wilds(selected, wruns)
-    sel.round(4).to_csv(out / "selected_wilds.csv", index=False)
+    sel = selected_wilds(selected, wruns, summary)
+    _round(sel).to_csv(out / "selected_wilds.csv", index=False)
 
     full = sel[(sel.train_subset == 0) & (sel.lora_rank == 0)]
     board = LB.build(full[["backbone", "method", "n_seeds", "worst_region", "worst_region_std", "ood_avg",
                            "ood_avg_std", "alpha"]])
-    board.round(4).to_csv(out / "leaderboard.csv", index=False)
+    _round(board).to_csv(out / "leaderboard.csv", index=False)
     (out / "leaderboard.md").write_text(LB.to_markdown(board))
 
     sc = main_scatter(sel)
-    sc.round(4).to_csv(out / "main_scatter.csv", index=False)
-    if not sc.empty:
+    _round(sc).to_csv(out / "main_scatter.csv", index=False)
+    if not sc.empty and (sc.skipped == "").any():
         fig_main(sc, out)
 
     tables = A.drift_tables(A.representatives(selected), meta, classes, cache, n_boot=a.n_boot)
     for name in DRIFT_TABLES:
         tables[name].to_csv(out / f"{name}.csv", index=False)
-    africa_table(sel, summary, cache, classes).round(4).to_csv(out / "africa_sur_pow.csv", index=False)
+    _round(africa_table(sel, summary, cache, classes)).to_csv(out / "africa_sur_pow.csv", index=False)
 
     print(f"{len(summary)} runs, {len(sel)} selected rows -> {out}")
     if not sc.empty:
-        print(sc[["label", "lp_ood_avg", "robust_method", "gain_ood_avg", "lp_worst_region",
-                  "gain_worst_region"]].round(2).to_string(index=False))
+        ok = sc[sc.skipped == ""]
+        if len(ok):
+            print(ok[["label", "lp_ood_avg", "robust_method", "gain_ood_avg", "lp_worst_region",
+                      "gain_worst_region"]].round(2).to_string(index=False))
+        for r in sc[sc.skipped != ""].itertuples():
+            print(f"main figure: skipped {r.backbone} ({r.skipped})")
 
 
 if __name__ == "__main__":

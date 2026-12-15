@@ -70,8 +70,21 @@ def _groups(correct: np.ndarray, g: np.ndarray, values, names, field: str, out: 
     return nonempty
 
 
-def evaluate(preds: pd.DataFrame, meta: pd.DataFrame) -> dict:
-    """FMoWDataset.eval results dict (keys and values as WILDS returns them) for one split's predictions."""
+def check_split_complete(preds: pd.DataFrame, meta: pd.DataFrame, split: str) -> None:
+    """Official numbers need the whole split: the preds' idx set must equal the split's idx set in metadata."""
+    want = set(meta.loc[meta["split"] == split, "idx"].astype(int))
+    got = preds["idx"].astype(int)
+    if got.duplicated().any() or set(got) != want:
+        raise ValueError(f"{split}: predictions cover {got.nunique()} idx, the split has {len(want)} "
+                         f"({len(want - set(got))} missing, {len(set(got) - want)} not in {split}); "
+                         "subset/smoke outputs cannot give official WILDS numbers")
+
+
+def evaluate(preds: pd.DataFrame, meta: pd.DataFrame, split: str | None = None) -> dict:
+    """FMoWDataset.eval results dict (keys and values as WILDS returns them) for one split's predictions.
+    With `split`, first refuse predictions that do not cover exactly that split (check_split_complete)."""
+    if split is not None:
+        check_split_complete(preds, meta, split)
     d = _join(preds, meta)
     correct = (d["y"].to_numpy() == d["pred"].to_numpy()).astype(np.float64)
     out = {"acc_avg": float(correct.mean()) if len(correct) else 0.0}
@@ -137,7 +150,7 @@ def evaluate_run(run_dir, meta: pd.DataFrame) -> dict:
     for split in EVAL_SPLITS:
         p = Path(run_dir) / f"preds_{split}.parquet"
         if p.exists():
-            out[split] = evaluate(read_preds(p), meta)
+            out[split] = evaluate(read_preds(p), meta, split=split)
     return out
 
 

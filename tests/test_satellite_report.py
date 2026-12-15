@@ -120,3 +120,61 @@ def test_africa_sur_to_pow_rate():
     assert r["sur_acc_africa"] == pytest.approx(25.0)
     assert r["n_sur_elsewhere"] == 1 and r["sur_to_pow_elsewhere"] == pytest.approx(100.0)
     assert SR.sur_pow_rates(d, ["x", "y", "z"]) is None  # class names absent -> no diagnostic
+
+
+def test_robust_variant_is_chosen_on_seed0_id_val_not_the_seed_mean(contract, tmp_path):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    out = tmp_path / "outputs"
+    bb = "dinov3_vitl16_web"
+    _backbone(out, meta, bb, lp=(0.5, 0.5), ft=(0.75, 0.5), lpft=(0.875, 0.625),
+              wise={0.0: (0.5, 0.5), 1.0: (0.9375, 0.75)})  # WiSE seed 0: 15/16 > LP-FT 14/16
+    for s in (1, 2):  # WiSE seeds 1-2 are poor on id_val: the seed mean (0.646) would pick LP-FT (1 seed)
+        g = f"wise_lpft_{bb}_lr3e-05_s{s}"
+        for a, accs in {0.0: (0.25, 0.25), 1.0: (0.5, 0.5)}.items():
+            _fake_run(out, f"{g}/a{a:.1f}", meta, _ev(*accs),
+                      dict(method="wise", backbone=bb, alpha=a, lr=3e-5, seed=s, ft_method="lpft", wise_group=g,
+                           theta0_head_hash="h", theta1_init_head_hash="h"))
+    rep = _cli(out, contract, tmp_path)
+    sel = pd.read_csv(rep / "selected_wilds.csv").set_index("method")
+    assert sel.loc["wise", "n_seeds"] == 3 and sel.loc["lpft", "n_seeds"] == 1
+    assert sel.loc["wise", "id_val_avg"] < sel.loc["lpft", "id_val_avg"]  # the seed mean would flip it
+    sc = pd.read_csv(rep / "main_scatter.csv").set_index("backbone")
+    assert sc.loc[bb, "robust_method"] == "wise"
+    assert sc.loc[bb, "robust_ood_avg"] == pytest.approx(sel.loc["wise", "ood_avg"])  # still the seed mean
+
+
+def test_selected_csv_keeps_small_learning_rates(outputs, contract, tmp_path):
+    sel = pd.read_csv(_cli(outputs, contract, tmp_path) / "selected_wilds.csv")
+    assert sel[sel.method == "ft"].lr.tolist() == pytest.approx([3e-5, 3e-5])
+
+
+def test_backbones_without_a_robust_variant_are_listed_not_silently_dropped(outputs, contract, tmp_path, capsys):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    bb = "prithvi_eo2_300m"  # LP + FT only, as in the plan
+    _fake_run(outputs, f"lp_{bb}", meta, _ev(0.5, 0.5), dict(method="lp", backbone=bb, seed=0))
+    _fake_run(outputs, f"ft_{bb}_lr3e-05_s0", meta, _ev(0.75, 0.5), dict(method="ft", backbone=bb, lr=3e-5, seed=0))
+    rep = _cli(outputs, contract, tmp_path)
+    sc = pd.read_csv(rep / "main_scatter.csv", keep_default_na=False).set_index("backbone")
+    assert "LP-FT" in sc.loc[bb, "skipped"] and sc.loc["dinov3_vitl16_sat", "skipped"] == ""
+    assert bb in capsys.readouterr().out
+
+
+def test_africa_table_uses_full_data_settings_only(outputs, contract):
+    from rft import analysis as A
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    run = "ft_dinov3_vitl16_sat_lr3e-05_s0"
+    summary = pd.DataFrame({"run": [run], "dir": [str(outputs / run)]})
+    sel = pd.DataFrame([dict(backbone="dinov3_vitl16_sat", method="ft", train_subset=ts, lora_rank=lr, chosen_runs=run)
+                        for ts, lr in ((0, 0), (1000, 0), (0, 8))])
+    classes = ["class_0", SR.SUR, SR.POW, "class_3"]
+    t = SR.africa_table(sel, summary, A.PredCache(meta), classes)
+    assert len(t) == 1 and t.method.tolist() == ["ft"]
+
+
+def test_report_refuses_runs_evaluated_on_a_subset(outputs, contract, tmp_path):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    m = meta[meta.split == "test"].iloc[:10]
+    write_preds(outputs / "lp_dinov2_vitb14", "test", m.idx.to_numpy(), m.y.to_numpy(),
+                np.eye(4, dtype=np.float32)[m.y.to_numpy()])
+    with pytest.raises(ValueError, match="test"):
+        _cli(outputs, contract, tmp_path)

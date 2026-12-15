@@ -113,3 +113,17 @@ def test_reproduces_parthavs_official_crosscheck():
             worst = max(worst, abs(100 * r[row.metric] - 100 * row.wilds))
     assert len(ref) == 72
     assert worst < 0.01
+
+
+def test_evaluate_run_refuses_a_partial_split(contract, tmp_path):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    m = meta[meta.split == "test"]
+    run = tmp_path / "smoke"
+    for part in (m.iloc[:-1], pd.concat([m, meta[meta.split == "val"].iloc[:1]])):  # missing / extra idx
+        write_preds(run, "test", part.idx.to_numpy(), part.y.to_numpy(),
+                    np.eye(4, dtype=np.float32)[part.y.to_numpy()])
+        with pytest.raises(ValueError, match="test"):
+            W.evaluate_run(run, meta)
+    with pytest.raises(ValueError, match="test"):
+        W.evaluate(m.iloc[:-1][["idx", "y"]].assign(pred=0), meta, split="test")
+    assert W.evaluate(m[["idx", "y"]].assign(pred=0), meta, split="test")["count_region:Other"] >= 1

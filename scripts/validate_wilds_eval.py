@@ -50,7 +50,7 @@ def main(argv=None):
     for (run, split), g in ref.groupby(["run", "split"], sort=False):
         d = align_clip_split(np.load(Path(a.clip_dir) / "preds" / f"{run}.npz")[split], smeta[split])
         p = d[["idx", "y", "pred"]]
-        ours = W.evaluate(p, meta)
+        ours = W.evaluate(p, meta, split=split)
         lib = W.evaluate_with_wilds(p, meta) if have_wilds else {}
         for _, r in g.iterrows():
             row = dict(check="clip_vs_parthav_wilds_eval", run=run, split=split, metric=r.metric,
@@ -62,7 +62,7 @@ def main(argv=None):
     run = Path(a.dino_run)
     for split in W.EVAL_SPLITS:
         p = read_preds(run / f"preds_{split}.parquet")
-        ours = W.evaluate(p, meta)
+        ours = W.evaluate(p, meta, split=split)
         d = M.attach_meta(p, meta)
         wr, wr_name = M.worst_group(d, "region_name")
         lib = W.evaluate_with_wilds(p, meta) if have_wilds else {}
