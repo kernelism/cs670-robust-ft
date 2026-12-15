@@ -15,6 +15,21 @@ result and answers the professor in one design:
 4. **Causal test of the Africa diagnosis.** Region x class reweighted FT.
 5. **Mechanism (if budget allows).** Feature distortion: CKA between pretrained and fine-tuned features, ID vs OOD.
 
+**Headline claim to test:** for geographic shift, pretraining data matters more than the robust-FT method.
+WILDS FMoW leaderboard (ranked by OOD test worst-region acc, mean (std) over 3 seeds; foundation-model entries are
+asterisked for extra pretraining data): Latent Domain Modeling, CLIP-L/14@336 + GeoCLIP, 55.7 / avg 66.6; AutoFT
+CLIP-L/14@336 51.8 / 68.2; Freeze-Embed CLIP-L/14 50.3 / 68.3; Model Soups CLIP-L 47.6 / 69.5; ERM CLIP-L 46.1 /
+66.9; ERM DenseNet121 31.3 / 52.7. Our DINOv2 ViT-B FT: 44.5 / 64.4. The report places every new run in this table.
+
+**Guardrails (non-negotiable):**
+- No reuse of old artifacts (features, logits, heads, predictions) for any new claim. Every new number comes from a
+  fresh run of the new code, recorded in its own run.json with config and code commit.
+- **Pipeline anchor:** our `clip_vitl14` ERM (FT from the zero-shot head and random-head FT) must land within ~2
+  points of the leaderboard's ERM CLIP ViT-L (46.1 worst-region / 66.9 OOD avg). If it misses, stop and debug
+  before trusting any satellite result.
+- All headline numbers are computed with the official WILDS evaluator (`dataset.eval()` semantics via Parthav's
+  `clip_fmow.py crosscheck` path, worst region excludes Other) and cross-checked against `rft.metrics`.
+
 Deadline: report due 2026-12-18. Compute: the user's Kaggle account only (30 GPU-session-hours/week, T4 x2,
 12 h per session). Colab is broken.
 
@@ -67,14 +82,19 @@ Session 0 replaces them with measured numbers. 1 GPU-hour = half a T4 x2 session
 back to 16 + grad checkpointing on OOM), eval 500 images; log img/s and peak memory; zero-shot head builds for
 both CLIPs. Recompute the budget table; drop from the bottom of the priority list if it doesn't fit.
 
-**P1 — FMoW, pretraining-data comparison (≈40 GPU-h).**
+**P1 — FMoW, pretraining-data comparison + headline (≈53 GPU-h).**
+- Headline: DINOv3-sat FT and DINOv3-sat's best robust variant (LP-FT or WiSE, chosen on id_val) get seeds 1 and 2
+  as well (3 seeds total), reported as mean (std) in leaderboard format.
 - DINOv3 web, DINOv3 sat, Satlas, CLIP-L, SkyCLIP: LP, FT, LP-FT, WiSE (LP start). CLIPs add zero-shot, ft_zs,
   WiSE (zero-shot start).
 - Prithvi: LP, FT only.
 - Metrics as now: ID test, OOD test, worst region (excl. Other), worst year, per-region/year/class tables via
   `rft.analysis`, plus the Africa single-unit residential → place-of-worship diagnostic for each backbone.
 
-**P2 (≈8 GPU-h).**
+**P2 (≈3 GPU-h).**
+- Africa fix (below).
+
+**P3 (if quota left).**
 - Cross-dataset for DINOv3 web vs sat: train on NWPU-RESISC45 (official-style 80/20 split, fixed seed; 20% =
   id_test, 10% of train held out as id_val), test on AID, UC Merced, PatternNet, WHU-RS19 restricted to classes
   that map one-to-one onto an NWPU class (hand-built mapping committed as a CSV; argmax over all 45 NWPU classes).
@@ -83,10 +103,12 @@ both CLIPs. Recompute the budget table; drop from the bottom of the priority lis
   (region, class) cells (clipped at 10x, normalised to mean 1). Compare Africa accuracy, Africa residential →
   place-of-worship rate, OOD avg, worst region against that backbone's plain FT.
 
-**P3 (if quota left).** Cross-dataset for CLIP-L vs SkyCLIP and Satlas; CKA (linear, 5k images per split)
+- Cross-dataset for CLIP-L vs SkyCLIP and Satlas; CKA (linear, 5k images per split)
 between pretrained and FT/LP-FT features on id_test vs OOD test, every backbone.
 
-Session plan: Session A = P1 DINOv3 pair + Satlas + Prithvi; Session B = P1 CLIP pair + P2; Session C = P3.
+Session plan: Session A = P1 DINOv3 pair + Satlas + Prithvi; Session B = P1 CLIP pair + DINOv3-sat extra seeds;
+Session C = P2, then P3 while quota lasts. If Session 0 speeds are worse than estimated, drop P3, then Prithvi,
+before anything on the headline path. Budget ≈ 27 of the 30 weekly session-hours.
 Both T4s busy at all times (one job per GPU, `rft.sweep` deadline logic).
 
 ## Data
