@@ -6,15 +6,28 @@ The pooled feature is the same tensor the linear probe is trained on:
                    (= visual.proj, zero bias). This matches open_clip/clip `encode_image`,
                    so a zero-shot text head (62x512 class embeddings, times the logit scale)
                    can be loaded with `save_head(..., feat_norm=True)` + `load_head`.
+
+Satellite round (2026-12-15 spec), every feature the pooled embedding the model was pretrained to produce:
+  * dinov3_vitl16_web / _sat: CLS token after the final norm (1024-d), timm Eva at 224 (RoPE, 14x14 grid).
+  * clip_vitl14:   projected image embedding (768-d), timm openai QuickGELU image tower; text from open_clip.
+  * skyclip_vitl14: projected image embedding (768-d), open_clip ViT-L-14-quickgelu + SkyScript checkpoint.
+  * satlas_swinv2b: global average pool of the last Swin-v2-B stage after the final norm (1024-d), input 256.
+  * prithvi_eo2_300m: mean of encoder tokens (CLS excluded) after the final norm (1024-d), RGB into B/G/R bands.
+Non-timm wrappers live in rft.backbones_ext. `backbone_spec(name)` gives input size, norm stats and family.
 """
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 import timm
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+_CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
+_CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
+_DINOV3_TIMM = dict(img_size=224, num_classes=0, global_pool="token")
 
 BACKBONES = {
     "dinov2_vitb14": dict(
@@ -25,27 +38,112 @@ BACKBONES = {
     "clip_vitb16": dict(
         timm_name="vit_base_patch16_clip_224.openai",
         kwargs=dict(),  # keep the 768->512 projection head (no classifier)
+        text_tower=dict(open_clip_name="ViT-B-16-quickgelu", pretrained="openai"),
     ),
     # tiny ViT for tests; never downloads. Its "pretrained" weights are a fixed-seed init, so
     # every stage (LP, FT, WiSE theta0) sees the same starting backbone.
     "test_vit": dict(timm_name="test_vit", kwargs=dict(img_size=224, num_classes=0), fixed_init_seed=1234),
+    # ---- satellite round ------------------------------------------------------------------------------------
+    "dinov3_vitl16_web": dict(timm_name="vit_large_patch16_dinov3.lvd1689m", kwargs=dict(_DINOV3_TIMM)),
+    "dinov3_vitl16_sat": dict(
+        timm_name="vit_large_patch16_dinov3.sat493m",
+        kwargs=dict(_DINOV3_TIMM),
+        expect_norm=((0.430, 0.411, 0.296), (0.213, 0.156, 0.143)),  # DINOv3 paper's SAT-493M stats
+    ),
+    "clip_vitl14": dict(
+        # OpenAI weights were trained with QuickGELU: the _quickgelu_ timm model reproduces open_clip's encode_image
+        # exactly; plain vit_large_patch14_clip_224.openai builds nn.GELU (cos ~0.89 to the true embedding)
+        timm_name="vit_large_patch14_clip_quickgelu_224.openai",
+        kwargs=dict(),  # keep the 1024->768 projection head, as clip_vitb16
+        text_tower=dict(open_clip_name="ViT-L-14-quickgelu", pretrained="openai"),
+    ),
+    # OpenAI weights (and SkyCLIP, trained on from them with open_clip's OpenAI loader) use QuickGELU
+    "skyclip_vitl14": dict(family="open_clip", open_clip_name="ViT-L-14-quickgelu", mean=_CLIP_MEAN, std=_CLIP_STD),
+    "satlas_swinv2b": dict(family="satlas", input_size=256, mean=(0.0, 0.0, 0.0), std=(1.0, 1.0, 1.0)),
+    "prithvi_eo2_300m": dict(family="prithvi", config_name="PRITHVI_300M_CFG"),
+    # tiny fixed-seed stand-ins for the non-timm families (tests; never download)
+    "test_open_clip": dict(family="open_clip", tiny=True, fixed_init_seed=1235, mean=_CLIP_MEAN, std=_CLIP_STD),
+    "test_satlas": dict(family="satlas", tiny=True, fixed_init_seed=1236, input_size=256,
+                        mean=(0.0, 0.0, 0.0), std=(1.0, 1.0, 1.0)),
+    "test_prithvi": dict(family="prithvi", tiny=True, fixed_init_seed=1237, config_name="TINY_PRITHVI_CFG"),
 }
+
+
+def _family(name: str) -> str:
+    return BACKBONES[name].get("family", "timm")
+
+
+def _prithvi_cfg(name: str) -> dict:
+    from . import backbones_ext
+
+    return getattr(backbones_ext, BACKBONES[name]["config_name"])
+
+
+@functools.lru_cache(maxsize=None)
+def _backbone_spec(name: str) -> tuple:
+    spec = BACKBONES[name]
+    fam = _family(name)
+    if fam == "timm":
+        # timm's pretrained cfg (no model build, no download); identical to resolve_data_config on the model
+        cfg = timm.models.get_pretrained_cfg(spec["timm_name"])
+        mean, std = tuple(cfg.mean), tuple(cfg.std)
+        if "expect_norm" in spec:
+            em, es = spec["expect_norm"]
+            close = all(abs(a - b) < 1e-6 for a, b in zip(mean + std, tuple(em) + tuple(es)))
+            if not close:
+                raise ValueError(f"{name}: timm norm stats {mean}/{std} != expected {em}/{es}")
+        size = int(spec["kwargs"].get("img_size", cfg.input_size[-1]))
+    elif fam == "prithvi":
+        from .backbones_ext import prithvi_rgb_norm_stats
+
+        cfg = _prithvi_cfg(name)
+        mean, std = prithvi_rgb_norm_stats(cfg)
+        size = int(cfg["img_size"])
+    else:
+        mean, std = tuple(spec["mean"]), tuple(spec["std"])
+        size = int(spec.get("input_size", 224))
+    has_text = fam == "open_clip" or "text_tower" in spec
+    return size, tuple(float(m) for m in mean), tuple(float(s) for s in std), fam, has_text
+
+
+def backbone_spec(name: str) -> dict:
+    """{'input_size': int, 'mean': (r, g, b), 'std': (r, g, b), 'family': 'timm'|'open_clip'|'satlas'|'prithvi',
+    'has_text_tower': bool}. `mean`/`std` are what Normalize applies after ToTensor at `input_size`."""
+    size, mean, std, fam, has_text = _backbone_spec(name)
+    return dict(input_size=size, mean=mean, std=std, family=fam, has_text_tower=has_text)
 
 
 def create_backbone(name: str, pretrained: bool = True) -> nn.Module:
     spec = BACKBONES[name]
+    fam = _family(name)
+    if fam != "timm":
+        from . import backbones_ext as ext
+
+        if fam == "prithvi":
+            spec = dict(spec, config=_prithvi_cfg(name))
+        make = dict(open_clip=ext.create_open_clip_backbone, satlas=ext.create_satlas_backbone,
+                    prithvi=ext.create_prithvi_backbone)[fam]
+        return make(spec, pretrained=pretrained)
     if "fixed_init_seed" in spec:
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(spec["fixed_init_seed"])
             return timm.create_model(spec["timm_name"], pretrained=False, **spec["kwargs"])
-    return timm.create_model(spec["timm_name"], pretrained=pretrained, **spec["kwargs"])
+    m = timm.create_model(spec["timm_name"], pretrained=pretrained, **spec["kwargs"])
+    m.load_report = dict(missing=[], unexpected=[], source="random init")
+    if pretrained:
+        # timm loads strictly (any missing/unexpected key raises) unless num_classes differs from the checkpoint's,
+        # in which case it drops the classifier and loads non-strictly. Every registry entry keeps it strict.
+        if m.num_classes != m.pretrained_cfg.get("num_classes"):
+            raise ValueError(f"{name}: num_classes {m.num_classes} != checkpoint's "
+                             f"{m.pretrained_cfg.get('num_classes')}; timm would load non-strictly")
+        m.load_report["source"] = f"timm {spec['timm_name']} (strict load)"
+    return m
 
 
 def model_norm_stats(name: str):
-    """Per-backbone mean/std from timm's pretrained data config (no download needed)."""
-    m = timm.create_model(BACKBONES[name]["timm_name"], pretrained=False, **BACKBONES[name]["kwargs"])
-    cfg = timm.data.resolve_data_config({}, model=m)
-    return tuple(cfg["mean"]), tuple(cfg["std"])
+    """Per-backbone (mean, std), read from backbone_spec (timm's pretrained data config for timm backbones)."""
+    s = backbone_spec(name)
+    return s["mean"], s["std"]
 
 
 class Classifier(nn.Module):
