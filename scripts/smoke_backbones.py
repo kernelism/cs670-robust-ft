@@ -28,26 +28,18 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from torchvision import transforms as T
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rft.data import FMoWDataset, load_metadata, make_loader, stratified_subset  # noqa: E402
+from rft.data import FMoWDataset, build_transform, load_metadata, make_loader, stratified_subset  # noqa: E402
 from rft.fmow_prompts import CLASSNAMES, FMOW_CATEGORIES, TEMPLATES  # noqa: E402
 from rft.models import BACKBONES, backbone_spec, build_classifier  # noqa: E402
 from rft.utils import amp_dtype, autocast, get_device, sync  # noqa: E402
 
 
 def smoke_transform(key: str, train: bool):
-    """Compact images are 224x224; resize (bicubic) to the backbone's input size if it differs (Satlas: 256).
-    Same eval semantics as Task 2's build_transform(input_size=...)."""
+    """The pipeline's own transform at the backbone's input size (compact images are 224; Satlas resizes to 256)."""
     s = backbone_spec(key)
-    ops = []
-    if s["input_size"] != 224:
-        ops.append(T.Resize(s["input_size"], interpolation=T.InterpolationMode.BICUBIC))
-    if train:
-        ops.append(T.RandomHorizontalFlip())
-    ops += [T.ToTensor(), T.Normalize(s["mean"], s["std"])]
-    return T.Compose(ops)
+    return build_transform(s["mean"], s["std"], train=train, input_size=s["input_size"])
 
 
 def _mem_reset(device):
