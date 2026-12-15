@@ -50,12 +50,14 @@ def download(url: str, dest: Path, expected_size: int | None = None, chunk: int 
     if expected_size and have == expected_size:  # finished earlier, rename was interrupted
         part.replace(dest)
         return dest
-    req =urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+    req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
     with urllib.request.urlopen(req) as r:
         if have and r.status != 206:  # server ignored the Range: start over
             have = 0
-        total = have + int(r.headers.get("Content-Length", 0))
-        print(f"download {url} -> {dest} ({total / 1e9:.2f} GB, resuming at {have / 1e9:.2f} GB)", flush=True)
+        length = r.headers.get("Content-Length")
+        total = have + int(length) if length is not None else None   # unknown when the server omits it
+        size_s = f"{total / 1e9:.2f} GB" if total is not None else "size unknown"
+        print(f"download {url} -> {dest} ({size_s}, resuming at {have / 1e9:.2f} GB)", flush=True)
         with open(part, "ab" if have else "wb") as f:
             while True:
                 b = r.read(chunk)
@@ -63,7 +65,7 @@ def download(url: str, dest: Path, expected_size: int | None = None, chunk: int 
                     break
                 f.write(b)
     size = part.stat().st_size
-    if (expected_size and size != expected_size) or (total and size != total):
+    if (expected_size and size != expected_size) or (total is not None and size != total):
         raise IOError(f"incomplete download of {url}: {size} bytes, expected {expected_size or total}")
     part.replace(dest)
     return dest
@@ -114,7 +116,10 @@ def clean_open_clip_state_dict(obj) -> dict:
 
 
 def skyclip_state_dict_path() -> Path:
-    """Download the SkyCLIP zip (resumable), extract its checkpoint and keep a slim model-only state dict."""
+    """Download the SkyCLIP zip (resumable), extract its checkpoint and keep a slim model-only state dict.
+    Once the slim file is written and loads back with the same keys and shapes, the 4.5 GB zip and the extracted
+    training checkpoint are deleted (the zip's sha256 is kept in the slim file as `zip_sha256`). On Kaggle,
+    RFT_CACHE_DIR points outside /kaggle/working so none of this lands in the saved output."""
     d = cache_dir() / "skyclip_vitl14"
     slim = d / "skyclip_vitl14_state_dict.pt"
     if slim.exists():
@@ -130,10 +135,19 @@ def skyclip_state_dict_path() -> Path:
     obj = torch.load(tmp, map_location="cpu", weights_only=False, mmap=True)
     sd = {k: v.clone() for k, v in clean_open_clip_state_dict(obj).items()}
     info = {k: obj[k] for k in ("epoch", "name") if isinstance(obj, dict) and k in obj}
-    torch.save(dict(state_dict=sd, source=SKYCLIP_URL, member=members[0], info=info), slim.with_suffix(".tmp"))
-    slim.with_suffix(".tmp").replace(slim)
+    zip_sha = sha256_file(z)
+    torch.save(dict(state_dict=sd, source=SKYCLIP_URL, member=members[0], info=info, zip_sha256=zip_sha),
+               slim.with_suffix(".tmp"))
     del obj
+    back = torch.load(slim.with_suffix(".tmp"), map_location="cpu", weights_only=False, mmap=True)["state_dict"]
+    if set(back) != set(sd) or any(back[k].shape != sd[k].shape for k in sd):
+        raise RuntimeError(f"slim SkyCLIP state dict {slim.with_suffix('.tmp')} does not match the checkpoint")
+    del back
+    slim.with_suffix(".tmp").replace(slim)
     tmp.unlink()
+    z.unlink()   # 4.5 GB; the slim file is all that is loaded from now on
+    print(f"SkyCLIP: slim state dict {slim} ({slim.stat().st_size / 1e9:.2f} GB); zip (sha256 {zip_sha}) deleted",
+          flush=True)
     return slim
 
 

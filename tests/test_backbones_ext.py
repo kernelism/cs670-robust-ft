@@ -287,7 +287,7 @@ def range_server():
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     payload = bytes(range(256)) * 1000
-    state = dict(ignore_range=False, ranges=[])
+    state = dict(ignore_range=False, ranges=[], no_length=False)
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -296,7 +296,8 @@ def range_server():
             start = int(rng.split("=")[1].rstrip("-")) if rng and not state["ignore_range"] else 0
             body = payload[start:]
             self.send_response(206 if start else 200)
-            self.send_header("Content-Length", str(len(body)))
+            if not state["no_length"]:   # HTTP/1.0: the body then ends when the connection closes
+                self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
@@ -334,3 +335,39 @@ def test_download_fresh_resume_and_ignored_range(tmp_path, range_server):
     (tmp_path / "d" / "f.bin.part").write_bytes(payload)
     assert download(url, tmp_path / "d" / "f.bin", expected_size=len(payload)).read_bytes() == payload
     assert len(state["ranges"]) == n
+
+
+def test_download_without_content_length_or_expected_size(tmp_path, range_server):
+    """A server that omits Content-Length (chunked/streamed) must not raise a false 'incomplete download'."""
+    from rft.backbones_ext import download
+
+    url, payload, state = range_server
+    state["no_length"] = True
+    assert download(url, tmp_path / "a" / "f.bin").read_bytes() == payload
+    part = tmp_path / "b" / "f.bin.part"   # resumed, still no Content-Length
+    part.parent.mkdir()
+    part.write_bytes(payload[:1000])
+    assert download(url, tmp_path / "b" / "f.bin").read_bytes() == payload
+    assert state["ranges"][-1] == "bytes=1000-"
+
+
+def test_skyclip_slim_extraction_deletes_zip_and_extracted_checkpoint(tmp_path, monkeypatch):
+    import zipfile as zf
+
+    from rft import backbones_ext as ext
+
+    monkeypatch.setenv("RFT_CACHE_DIR", str(tmp_path / "cache"))
+    d = tmp_path / "cache" / "skyclip_vitl14"
+    d.mkdir(parents=True)
+    ck = tmp_path / "epoch_20.pt"
+    torch.save(dict(epoch=20, name="x", state_dict={"module.a": torch.ones(2, 3), "module.b": torch.zeros(4)},
+                    optimizer={"big": torch.zeros(10)}), ck)
+    z = d / "SkyCLIP_ViT_L14_top30pct_filtered_by_CLIP_laion_RS.zip"
+    with zf.ZipFile(z, "w") as f:
+        f.write(ck, "ckpt/epoch_20.pt")
+    monkeypatch.setattr(ext, "download", lambda url, dest, expected_size=None: z)
+    slim = ext.skyclip_state_dict_path()
+    obj = torch.load(slim, weights_only=False)
+    assert set(obj["state_dict"]) == {"a", "b"} and obj["zip_sha256"] and obj["info"]["epoch"] == 20
+    assert sorted(p.name for p in d.iterdir()) == [slim.name]   # zip + extracted.pt gone
+    assert ext.skyclip_state_dict_path() == slim                # cached: no download
