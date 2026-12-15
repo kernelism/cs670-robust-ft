@@ -1,0 +1,122 @@
+import json
+import zlib
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from rft import satellite_report as SR
+from rft import wilds_eval as W
+from rft.evaluate import read_preds, write_preds
+
+SPLITS = ["id_val", "id_test", "val", "test"]
+
+
+def _fake_run(out, run, meta, acc_by_split, info):
+    rng = np.random.default_rng(zlib.crc32(run.encode()))
+    for split, acc in acc_by_split.items():
+        m = meta[meta.split == split]
+        y = m.y.to_numpy()
+        hit = np.zeros(len(y), dtype=bool)
+        hit[rng.permutation(len(y))[: int(round(acc * len(y)))]] = True
+        pred = np.where(hit, y, (y + 1) % 4)
+        write_preds(out / run, split, m.idx.to_numpy(), y, np.eye(4, dtype=np.float32)[pred] * 5)
+    (out / run / "run.json").write_text(json.dumps(info))
+
+
+def _ev(idv, ood):
+    return {"id_val": idv, "id_test": idv, "val": ood, "test": ood}
+
+
+def _backbone(out, meta, bb, lp, ft, lpft, wise):
+    """lp/ft/lpft = (id_val, ood) accuracies; wise = {alpha: (id_val, ood)}. id_val has 16 rows, test 24."""
+    _fake_run(out, f"lp_{bb}", meta, _ev(*lp), dict(method="lp", backbone=bb, seed=0))
+    for s in (0, 1):
+        _fake_run(out, f"ft_{bb}_lr3e-05_s{s}", meta, _ev(*ft), dict(method="ft", backbone=bb, lr=3e-5, seed=s))
+    _fake_run(out, f"lpft_{bb}_lr3e-05_s0", meta, _ev(*lpft),
+              dict(method="lpft", backbone=bb, lr=3e-5, seed=0, init_head_hash="h"))
+    g = f"wise_lpft_{bb}_lr3e-05_s0"
+    for a, accs in wise.items():
+        _fake_run(out, f"{g}/a{a:.1f}", meta, _ev(*accs),
+                  dict(method="wise", backbone=bb, alpha=a, lr=3e-5, seed=0, ft_method="lpft", wise_group=g,
+                       theta0_head_hash="h", theta1_init_head_hash="h"))
+
+
+@pytest.fixture()
+def outputs(contract, tmp_path):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    out = tmp_path / "outputs"
+    # new backbone: WiSE wins on id_val (15/16 vs 14/16) -> robust choice = WiSE, OOD gain = 0.75 - 0.5
+    _backbone(out, meta, "dinov3_vitl16_sat", lp=(0.5, 0.5), ft=(0.75, 0.5), lpft=(0.875, 0.625),
+              wise={0.0: (0.5, 0.5), 0.5: (0.75, 0.625), 1.0: (0.9375, 0.75)})
+    # old backbone: LP-FT wins on id_val -> robust choice = LP-FT, OOD gain = 0.5 - 0.75
+    _backbone(out, meta, "dinov2_vitb14", lp=(0.25, 0.25), ft=(0.75, 0.75), lpft=(0.875, 0.5),
+              wise={0.0: (0.25, 0.25), 1.0: (0.5, 0.875)})
+    return out
+
+
+def _cli(outputs, contract, tmp_path):
+    out = tmp_path / "report"
+    SR.main(["--outputs", str(outputs), "--data_dir", str(contract), "--out", str(out), "--n_boot", "20"])
+    return out
+
+
+def _wilds(outputs, contract, run, split="test"):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    return W.evaluate(read_preds(outputs / run / f"preds_{split}.parquet"), meta)
+
+
+def test_main_scatter_x_is_lp_ood_and_y_is_id_val_chosen_robust_minus_ft(outputs, contract, tmp_path):
+    out = _cli(outputs, contract, tmp_path)
+    sc = pd.read_csv(out / "main_scatter.csv").set_index("backbone")
+    new, old = sc.loc["dinov3_vitl16_sat"], sc.loc["dinov2_vitb14"]
+    assert new.lp_ood_avg == pytest.approx(50.0) and old.lp_ood_avg == pytest.approx(25.0)
+    assert new.robust_method == "wise" and new.robust_alpha == pytest.approx(1.0)
+    assert new.gain_ood_avg == pytest.approx(25.0)
+    assert old.robust_method == "lpft" and old.gain_ood_avg == pytest.approx(-25.0)
+    # the OOD-test oracle (max over LP-FT / WiSE on test) is reported, not plotted: old WiSE a=1.0 has 87.5 OOD
+    # but loses on id_val
+    assert old.gain_ood_avg_max_on_test == pytest.approx(12.5)
+    assert bool(old.old_recipe) and not bool(new.old_recipe)
+    # worst-region panel: official-evaluator worst region, robust (chosen) minus FT seed mean
+    wr = lambda run: 100 * _wilds(outputs, contract, run)["acc_worst_region"]
+    ft_wr = np.mean([wr(f"ft_dinov3_vitl16_sat_lr3e-05_s{s}") for s in (0, 1)])
+    assert new.lp_worst_region == pytest.approx(wr("lp_dinov3_vitl16_sat"))
+    assert new.gain_worst_region == pytest.approx(wr("wise_lpft_dinov3_vitl16_sat_lr3e-05_s0/a1.0") - ft_wr)
+    for f in ("fig_pretrain_vs_gain.png", "fig_pretrain_vs_gain.pdf"):
+        assert (out / f).stat().st_size > 1000
+
+
+def test_leaderboard_written_with_our_selected_runs(outputs, contract, tmp_path):
+    out = _cli(outputs, contract, tmp_path)
+    lb = pd.read_csv(out / "leaderboard.csv")
+    ours = lb[lb.source == "ours"]
+    assert set(zip(ours.backbone, ours.method)) == {(b, m) for b in ("dinov3_vitl16_sat", "dinov2_vitb14")
+                                                     for m in ("lp", "ft", "lpft", "wise")}
+    ft = ours[(ours.backbone == "dinov3_vitl16_sat") & (ours.method == "ft")].iloc[0]
+    assert ft.n_seeds == 2 and ft.ood_avg == pytest.approx(50.0)
+    assert (ours[ours.backbone == "dinov2_vitb14"].recipe == "old recipe").all()
+    assert lb.worst_region.tolist() == sorted(lb.worst_region, reverse=True)
+    assert "WILDS" in (out / "leaderboard.md").read_text()
+
+
+def test_per_run_wilds_numbers_and_per_backbone_tables(outputs, contract, tmp_path):
+    out = _cli(outputs, contract, tmp_path)
+    wr = pd.read_csv(out / "wilds_eval_runs.csv")
+    row = wr[(wr.run == "lp_dinov3_vitl16_sat") & (wr.split == "test")].iloc[0]
+    assert row.acc_avg == pytest.approx(0.5)
+    assert row.worst_region_name != "Other"
+    for f in ("per_region.csv", "per_year.csv", "per_class_drop.csv", "class_region.csv", "worst_region_classes.csv"):
+        t = pd.read_csv(out / f)
+        assert {"dinov3_vitl16_sat", "dinov2_vitb14"} <= set(t.backbone), f
+
+
+def test_africa_sur_to_pow_rate():
+    classes = ["a", SR.SUR, SR.POW]
+    d = pd.DataFrame({"y": [1, 1, 1, 1, 1, 2], "pred": [2, 2, 1, 0, 2, 2],
+                      "region_name": ["Africa", "Africa", "Africa", "Africa", "Europe", "Africa"]})
+    r = SR.sur_pow_rates(d, classes)
+    assert r["n_sur_africa"] == 4 and r["sur_to_pow_africa"] == pytest.approx(50.0)
+    assert r["sur_acc_africa"] == pytest.approx(25.0)
+    assert r["n_sur_elsewhere"] == 1 and r["sur_to_pow_elsewhere"] == pytest.approx(100.0)
+    assert SR.sur_pow_rates(d, ["x", "y", "z"]) is None  # class names absent -> no diagnostic
