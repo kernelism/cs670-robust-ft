@@ -178,6 +178,10 @@ def weight_files(name: str) -> dict:
     if fam == "prithvi":
         p = try_to_load_from_cache(ext.PRITHVI_REPO, ext.PRITHVI_FILE, revision=ext.PRITHVI_REVISION)
         return {f"{ext.PRITHVI_REPO}@{ext.PRITHVI_REVISION}/{ext.PRITHVI_FILE}": p if isinstance(p, str) else None}
+    if spec["weights"] == "remoteclip":
+        p = try_to_load_from_cache(ext.REMOTECLIP_REPO, ext.REMOTECLIP_FILE, revision=ext.REMOTECLIP_REVISION)
+        return {f"{ext.REMOTECLIP_REPO}@{ext.REMOTECLIP_REVISION}/{ext.REMOTECLIP_FILE}":
+                p if isinstance(p, str) else None}
     p = ext.cache_dir() / "skyclip_vitl14" / "skyclip_vitl14_state_dict.pt"
     return {"skyclip slim state dict": str(p) if p.exists() else None}
 

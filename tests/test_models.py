@@ -122,3 +122,26 @@ def test_weight_files_of_a_fixed_init_backbone_is_empty_and_never_downloads():
     from rft.models import weight_files, weight_sha256
 
     assert weight_files("test_vit") == {} and weight_files("test_open_clip") == {} and weight_sha256("test_satlas") == {}
+
+
+def test_weight_files_of_open_clip_backbones_name_their_own_checkpoint(tmp_path, monkeypatch):
+    """No download: RemoteCLIP resolves to its pinned HF file (None when not cached), SkyCLIP to the slim dict."""
+    import huggingface_hub
+
+    import rft.backbones_ext as ext
+    from rft.models import weight_files
+
+    calls = []
+
+    def fake_cache(repo, fn, revision=None):
+        calls.append((repo, fn, revision))
+        return str(tmp_path / fn)
+
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", fake_cache)
+    label = f"{ext.REMOTECLIP_REPO}@{ext.REMOTECLIP_REVISION}/{ext.REMOTECLIP_FILE}"
+    assert weight_files("remoteclip_vitl14") == {label: str(tmp_path / ext.REMOTECLIP_FILE)}
+    assert calls == [(ext.REMOTECLIP_REPO, ext.REMOTECLIP_FILE, ext.REMOTECLIP_REVISION)]
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", lambda *a, **k: object())  # "not cached"
+    assert weight_files("remoteclip_vitl14") == {label: None}
+    monkeypatch.setenv("RFT_CACHE_DIR", str(tmp_path / "cache"))
+    assert weight_files("skyclip_vitl14") == {"skyclip slim state dict": None}
