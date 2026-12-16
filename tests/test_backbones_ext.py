@@ -433,3 +433,39 @@ def test_skyclip_slim_extraction_deletes_zip_and_extracted_checkpoint(tmp_path, 
     assert set(obj["state_dict"]) == {"a", "b"} and obj["zip_sha256"] and obj["info"]["epoch"] == 20
     assert sorted(p.name for p in d.iterdir()) == [slim.name]   # zip + extracted.pt gone
     assert ext.skyclip_state_dict_path() == slim                # cached: no download
+
+
+def test_skyclip_slim_extraction_is_locked_against_a_second_process(tmp_path, monkeypatch):
+    import threading
+    import time
+    import zipfile as zf
+
+    from rft import backbones_ext as ext
+
+    monkeypatch.setenv("RFT_CACHE_DIR", str(tmp_path / "cache"))
+    d = tmp_path / "cache" / "skyclip_vitl14"
+    d.mkdir(parents=True)
+    ck = tmp_path / "epoch_20.pt"
+    torch.save(dict(epoch=20, state_dict={"module.a": torch.ones(2, 3)}), ck)
+    z = d / "SkyCLIP_ViT_L14_top30pct_filtered_by_CLIP_laion_RS.zip"
+    with zf.ZipFile(z, "w") as f:
+        f.write(ck, "ckpt/epoch_20.pt")
+    calls, out, errors = [], [], []
+
+    def slow_download(url, dest, expected_size=None):
+        calls.append(url)
+        time.sleep(0.3)
+        return z
+    monkeypatch.setattr(ext, "download", slow_download)
+
+    def worker():
+        try:
+            out.append(ext.skyclip_state_dict_path())
+        except Exception as e:   # noqa: BLE001
+            errors.append(e)
+    ts = [threading.Thread(target=worker) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert not errors and len(calls) == 1 and len(set(out)) == 1 and out[0].exists()

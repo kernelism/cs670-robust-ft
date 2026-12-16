@@ -19,6 +19,8 @@ Tiny fixed-seed variants (`test_open_clip`, `test_satlas`, `test_prithvi`) exerc
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import os
 import shutil
@@ -117,15 +119,36 @@ def clean_open_clip_state_dict(obj) -> dict:
     return {(k[len("module."):] if k.startswith("module.") else k): v for k, v in sd.items()}
 
 
+@contextlib.contextmanager
+def file_lock(path: Path):
+    """Exclusive fcntl lock on `path` (created if missing): one process at a time downloads / extracts."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
 def skyclip_state_dict_path() -> Path:
     """Download the SkyCLIP zip (resumable), extract its checkpoint and keep a slim model-only state dict.
     Once the slim file is written and loads back with the same keys and shapes, the 4.5 GB zip and the extracted
     training checkpoint are deleted (the zip's sha256 is kept in the slim file as `zip_sha256`). On Kaggle,
-    RFT_CACHE_DIR points outside /kaggle/working so none of this lands in the saved output."""
+    RFT_CACHE_DIR points outside /kaggle/working so none of this lands in the saved output. A file lock makes a
+    second process (the other GPU) wait for the first one's slim file instead of racing it."""
     d = cache_dir() / "skyclip_vitl14"
     slim = d / "skyclip_vitl14_state_dict.pt"
     if slim.exists():
         return slim
+    with file_lock(cache_dir() / "skyclip_vitl14.lock"):   # outside d, so d holds only the slim file at the end
+        if slim.exists():   # another process finished while we waited
+            return slim
+        return _skyclip_extract(d, slim)
+
+
+def _skyclip_extract(d: Path, slim: Path) -> Path:
     z = download(SKYCLIP_URL, d / Path(SKYCLIP_URL).name, expected_size=SKYCLIP_ZIP_SIZE)
     with zipfile.ZipFile(z) as zf:
         members = [m for m in zf.namelist() if m.endswith((".pt", ".pth", ".bin")) and not m.startswith("__MACOSX")]
