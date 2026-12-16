@@ -3,9 +3,22 @@
   python scripts/make_notebooks.py
 """
 import json
+import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from rft.kaggle_stages import SAT_STAGES  # noqa: E402
+
+
+def _pin(req_file, pkg):
+    """The version pinned for pkg (`pkg==X`) in a requirements file: the setup cell asserts it after pip."""
+    m = re.search(rf"^{re.escape(pkg)}==(\S+)", (ROOT / req_file).read_text(), re.M)
+    if not m:
+        raise SystemExit(f"{req_file} must pin {pkg}==<version>")
+    return m.group(1)
 
 
 def md(s):
@@ -44,12 +57,12 @@ __SAT_PARAMS__'''
 
 SAT_VALID = '''
 # satellite round (rft/kaggle_stages.py; full train, configs/<key>.yaml, BACKBONE/TRAIN_SUBSET/GRID_INDEX unused):
-#   session0 | satA | satB | satC'''
+#   session0 | satA | satB | satC | satP'''
 
-SAT_PARAMS = '''SAT_ROBUST = None                   # satB: "lpft" | "wise", DINOv3-sat's id_val-selected robust variant (seeds 1-2)
+SAT_PARAMS = '''SAT_ROBUST = None                   # satB/satC: "lpft" | "wise", DINOv3-sat's id_val-selected robust variant (seeds 1-2)
 AFRICA_BACKBONE = None              # satC: backbone key for the Africa region x class reweighted FT (chosen by hand)
-CLIP_FULL = ["clip_vitl14"]         # satB: CLIP keys that also get FT, ft_zs, LP-FT, WiSE, wise_zs (the others:
-                                    #   features, LP, zero-shot only)
+CLIP_FULL = ["clip_vitl14"]         # satB/satC: CLIP keys that ALSO get FT, ft_zs, LP-FT, WiSE, wise_zs (clip_vitl14
+                                    #   always does; the others: features, LP, zero-shot only)
 '''
 
 
@@ -206,7 +219,7 @@ if os.path.exists(runs_csv):
 if error:
     raise SystemExit(f"stopped after a failed stage: {error}")
 '''.replace("__GPUS__", gpus_flag).replace("__DISK__", disk_dir).replace(
-        "__SAT_STAGES__", '("session0", "satA", "satB", "satC")' if sat else "()").replace(
+        "__SAT_STAGES__", repr(SAT_STAGES) if sat else "()").replace(
         "__SAT_GPUS__", '("0", "1")')
 
 
@@ -332,11 +345,13 @@ table (done / stopped-at-deadline / deferred / failed) and fails the stage if an
 Every later version attaches the previous version's output as an input, sets `RESUME_FROM` to it, and
 sets `STAGES` to the next stages.
 
-**Satellite round** (`session0`, `satA`, `satB`, `satC`; `rft/kaggle_stages.py`): each stage is a job graph
+**Satellite round** (`session0`, `satA`, `satB`, `satC`, `satP`; `rft/kaggle_stages.py`): each stage is a job graph
 scheduled one job per GPU under the same deadline; weight caches, checkpoints and features live on `SCRATCH`
 (not saved), and at the end only the checkpoints a later version needs (unfinished runs' `last.pt`, `final.pt`
 of runs whose WiSE has not run) are copied to `/kaggle/working/checkpoints`. Chain: `session0` alone; `satA`
-(data attached); `satB` and `satC` resume from the previous complete satellite version.
+(data attached); `satB` and `satC` resume from the previous complete satellite version and carry its unfinished
+jobs over; `satP` (Prithvi) runs on its own chain. Job failures are listed in `outputs/<stage>_status.json` and do
+not fail the commit (so the next version can resume from it).
 '''),
     code('''
 import time
@@ -398,8 +413,13 @@ print("constraints:", pins)
 !pip -q install --no-deps -r requirements-cloud-nodeps.txt
 assert md.version("torch") == TORCH_BEFORE, f"pip replaced torch {TORCH_BEFORE} with {md.version('torch')}"
 from packaging.version import Version
+# `!pip` failures do not stop this cell: check the pins here so a broken install fails setup, not a job hours later
+assert md.version("timm") == "__TIMM__", f"timm {md.version('timm')} != __TIMM__: pip install failed?"
+assert md.version("open_clip_torch") == "__OPEN_CLIP__", (
+    f"open_clip_torch {md.version('open_clip_torch')} != __OPEN_CLIP__: pip install failed?")
 if Version(TORCH_BEFORE.split("+")[0]) < Version("2.6"):
-    print(f"!!! torch {TORCH_BEFORE} < 2.6, which open_clip_torch 4.3.0 declares: session0 shows whether CLIP/SkyCLIP work")
+    print(f"!!! torch {TORCH_BEFORE} < 2.6, which open_clip_torch __OPEN_CLIP__ declares: session0 shows whether CLIP/SkyCLIP work")
+import timm, open_clip   # raises here (setup) if either cannot be imported
 !python -c "import torch, timm, open_clip; print('torch', torch.__version__, 'timm', timm.__version__, 'open_clip', open_clip.__version__, 'gpus', torch.cuda.device_count())"
 
 if RESUME_FROM:
@@ -408,7 +428,8 @@ if RESUME_FROM:
     for d in ("outputs", "checkpoints", "features"):
         if os.path.isdir(f"{RESUME_FROM}/{d}"):
             shutil.copytree(f"{RESUME_FROM}/{d}", f"{WORK}/{d}", dirs_exist_ok=True)
-'''.replace("__RESOLVE_INPUT__", RESOLVE_INPUT.strip())),
+'''.replace("__RESOLVE_INPUT__", RESOLVE_INPUT.strip()).replace("__TIMM__", _pin("requirements-cloud.txt", "timm")).replace(
+        "__OPEN_CLIP__", _pin("requirements-cloud-nodeps.txt", "open_clip_torch"))),
     code('''
 # ---- data: attached dataset, else build it here ----------------------------------------------
 def have_data(d):

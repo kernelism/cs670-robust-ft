@@ -24,7 +24,7 @@ class _Fake:
         self.cmds, self.effects, self.delay, self.active, self.max_active = [], effects or {}, delay, 0, 0
         self.lock = threading.Lock()
 
-    def __call__(self, cmd, shell=True):
+    def __call__(self, cmd, shell=True, **kw):
         gpu = cmd.startswith("CUDA_VISIBLE_DEVICES=")   # CPU jobs run inline next to the GPU jobs
         with self.lock:
             self.cmds.append(cmd)
@@ -42,6 +42,24 @@ class _Fake:
             returncode = rc
         return R()
 
+    def popen(self, cmd, shell=True, start_new_session=False, **kw):
+        """subprocess.Popen stand-in for the GPU jobs: wait() runs the command like __call__."""
+        fake = self
+        self.sessions = getattr(self, "sessions", []) + [start_new_session]
+
+        class P:
+            pid = -1
+
+            def wait(self, timeout=None):
+                return fake(cmd).returncode
+        return P()
+
+
+def _patch(monkeypatch, fake):
+    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "Popen", fake.popen)
+    return fake
+
 
 def _done_run(ctx, run, eval_ckpt="final.pt"):
     d = Path(ctx.out) / run
@@ -53,7 +71,7 @@ def _done_run(ctx, run, eval_ckpt="final.pt"):
 
 def test_gpu_jobs_run_one_per_gpu_in_parallel_and_cpu_jobs_wait_for_their_deps(monkeypatch, tmp_path):
     fake = _Fake(delay=0.2)
-    monkeypatch.setattr(subprocess, "run", fake)
+    _patch(monkeypatch, fake)
     ctx = _ctx(tmp_path)
     jobs = [ks.Job("a", "run a"), ks.Job("b", "run b"), ks.Job("c", "run c"),
             ks.Job("ev_a", "eval a", gpu=False, deps=("a",))]
@@ -69,7 +87,7 @@ def test_finished_runs_are_skipped_from_run_json_even_without_checkpoints(monkey
     ctx = _ctx(tmp_path)
     run = ks.run_name("satlas_swinv2b", "ft")
     fake = _Fake(effects={"rft.wilds_eval": lambda: (Path(ctx.out) / run / "wilds_eval.json").write_text("{}") and 0})
-    monkeypatch.setattr(subprocess, "run", fake)
+    _patch(monkeypatch, fake)
     _done_run(ctx, run)   # no final.pt anywhere: finetune itself would retrain, the stage must not call it
     jobs = ks.with_eval(ctx, ks.ft_job(ctx, "satlas_swinv2b", "ft"))
     st = ks.run_jobs(jobs, ctx)
@@ -79,7 +97,7 @@ def test_finished_runs_are_skipped_from_run_json_even_without_checkpoints(monkey
 
 def test_incomplete_run_blocks_its_dependents_without_failing_the_stage(monkeypatch, tmp_path, capsys):
     ctx = _ctx(tmp_path)
-    monkeypatch.setattr(subprocess, "run", _Fake())   # sweep exits 0 but run.json never says done (deadline)
+    _patch(monkeypatch, _Fake())   # sweep exits 0 but run.json never says done (deadline)
     monkeypatch.setattr(ks, "plan", lambda stage, c: ks._ft_lpft_wise(c, "satlas_swinv2b", lp_dep=False))
     lp = Path(ctx.out) / "lp_satlas_swinv2b"
     lp.mkdir(parents=True)
@@ -91,20 +109,25 @@ def test_incomplete_run_blocks_its_dependents_without_failing_the_stage(monkeypa
     assert "unfinished" in capsys.readouterr().out
 
 
-def test_failed_job_fails_the_stage_after_the_others_ran(monkeypatch, tmp_path):
+def test_failed_job_is_reported_in_the_status_file_and_the_stage_still_ends_cleanly(monkeypatch, tmp_path, capsys):
     ctx = _ctx(tmp_path)
     fake = _Fake(effects={"bad": lambda: 3})
-    monkeypatch.setattr(subprocess, "run", fake)
+    _patch(monkeypatch, fake)
     monkeypatch.setattr(ks, "plan", lambda stage, c: [ks.Job("bad", "bad"), ks.Job("dep", "x", deps=("bad",)),
                                                       ks.Job("good", "good")])
-    with pytest.raises(SystemExit, match="2 jobs failed: bad, dep"):
-        ks.run_stage("satA", ctx)
+    st = ks.run_stage("satA", ctx)   # no SystemExit: the kernel ends COMPLETE so --resume-from works
     assert any("good" in c for c in fake.cmds) and not any(c.endswith(" x") for c in fake.cmds)
+    assert st["bad"].startswith("failed") and st["good"] == "done"
+    assert "2 jobs failed: bad, dep" in capsys.readouterr().out
+    rep = json.loads((Path(ctx.out) / "satA_status.json").read_text())
+    assert rep["stage"] == "satA" and rep["failed"] == ["bad", "dep"]
+    assert rep["jobs"]["bad"]["status"] == "failed (exit 3)" and rep["jobs"]["good"]["status"] == "done"
+    assert isinstance(rep["jobs"]["good"]["hours"], float) and rep["jobs"]["dep"]["hours"] is None
 
 
 def test_no_gpu_job_starts_inside_the_last_ten_minutes(monkeypatch, tmp_path):
     fake = _Fake()
-    monkeypatch.setattr(subprocess, "run", fake)
+    _patch(monkeypatch, fake)
     ctx = _ctx(tmp_path, deadline=time.time() + 5 * 60)
     st = ks.run_jobs([ks.Job("a", "a"), ks.Job("ev", "ev", gpu=False, deps=("a",))], ctx)
     assert st["a"] == "deferred" and st["ev"].startswith("blocked") and fake.cmds == []
@@ -173,9 +196,165 @@ def test_plans_reference_only_their_own_jobs_and_validate_parameters(tmp_path):
     with pytest.raises(SystemExit, match="SAT_ROBUST"):
         ks.plan("satB", _ctx(tmp_path))
     with pytest.raises(SystemExit, match="AFRICA_BACKBONE"):
-        ks.plan("satC", _ctx(tmp_path, africa="dinov2_vitb14"))
+        ks.plan("satC", _ctx(tmp_path, africa="dinov2_vitb14", robust="lpft"))
+    with pytest.raises(SystemExit, match="SAT_ROBUST"):   # satC carries satB's leftovers over
+        ks.plan("satC", _ctx(tmp_path, africa="clip_vitl14"))
 
 
 def test_satB_preflight_needs_satAs_lp_head(tmp_path):
     with pytest.raises(SystemExit, match="resume-from"):
         ks.preflight("satB", _ctx(tmp_path, robust="lpft"))
+
+
+# ------------------------------------------------------------------------------------------------ review fixes
+def test_a_fresh_finetune_needs_an_hour_a_resumed_one_ten_minutes(monkeypatch, tmp_path):
+    fake = _patch(monkeypatch, _Fake())
+    ctx = _ctx(tmp_path, deadline=time.time() + 30 * 60)
+    fresh = ks.ft_job(ctx, "satlas_swinv2b", "ft")
+    resumed = ks.ft_job(ctx, "dinov3_vitl16_web", "ft")
+    (Path(ctx.ckpt) / resumed.name).mkdir(parents=True)
+    (Path(ctx.ckpt) / resumed.name / "last.pt").write_text("w")
+    st = ks.run_jobs([fresh, resumed, ks.Job("wise_x", "wise x")], ctx)
+    assert st[fresh.name] == "deferred"
+    assert st[resumed.name] == "incomplete" and st["wise_x"] == "done"   # started (fake run: not done)
+    assert not any("satlas" in c for c in fake.cmds)
+
+
+def test_gpu_jobs_run_in_their_own_session_and_the_watchdog_kills_them_after_deadline_plus_grace(tmp_path):
+    pidf = tmp_path / "child.pid"
+    ctx = _ctx(tmp_path, deadline=time.time() - 15 * 60 + 1.0, gpus=("0",))   # deadline + 15 min is 1 s away
+    hang = ks.Job("hang", f"sleep 60 & echo $! > {pidf}; wait")
+    t0 = time.time()
+    st = ks.run_jobs([hang, ks.Job("ev", "true", gpu=False, deps=("hang",))], ctx, min_start_minutes=-60,
+                     poll_s=0.1)
+    assert time.time() - t0 < 20
+    assert st["hang"].startswith("killed") and not ks.is_failure(st["hang"]) and st["ev"].startswith("blocked")
+    pid = int(pidf.read_text())
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):   # the whole process group is gone, grandchild included
+        import os
+        os.kill(pid, 0)
+
+
+def test_after_starting_a_job_the_scan_restarts_from_the_top_priority_job(monkeypatch, tmp_path):
+    """A and B finish together; C starts on the first free GPU; the second must go to W (deps A, B), not D."""
+    fake = _patch(monkeypatch, _Fake(effects={"run A": lambda: time.sleep(0.1), "run B": lambda: time.sleep(0.1),
+                                              "run C": lambda: time.sleep(0.4), "run D": lambda: time.sleep(0.4),
+                                              "run W": lambda: time.sleep(0.4)}))
+    ctx = _ctx(tmp_path)
+
+    def slow_ready():   # keeps the scheduler busy while both A and B finish
+        time.sleep(0.3)
+    jobs = [ks.Job("a", "run A"), ks.Job("b", "run B"), ks.Job("w", "run W", deps=("a", "b")),
+            ks.Job("c", "run C", ready=slow_ready), ks.Job("d", "run D")]
+    st = ks.run_jobs(jobs, ctx)
+    assert set(st.values()) == {"done"}
+    order = [c.split(" ", 1)[1] for c in fake.cmds]
+    assert order.index("run W") < order.index("run D"), order
+
+
+def _sim_satA(monkeypatch, tmp_path, hours):
+    """satA plan with fake durations (seconds per simulated hour = S); returns [(start, gpu, job)]."""
+    S, t0, log, done = 0.03, time.time(), [], set()
+    ctx = _ctx(tmp_path)
+    jobs = ks.plan("satA", ctx)
+    for j in jobs:
+        j.done, j.ready = (lambda n=j.name: n in done), None
+        j.cmd = f"run {j.name}"
+
+    class P:
+        pid = -1
+
+        def __init__(self, cmd, shell=True, start_new_session=False):
+            self.cmd = cmd
+
+        def wait(self, timeout=None):
+            n = self.cmd.split()[-1]
+            log.append(((time.time() - t0) / S, self.cmd.split()[0], n))
+            time.sleep(hours(n) * S)
+            done.add(n)
+            return 0
+    monkeypatch.setattr(subprocess, "Popen", P)
+    monkeypatch.setattr(subprocess, "run", lambda cmd, shell=True, **kw: type("R", (), {"returncode": 0})())
+    ks.run_jobs(jobs, ctx)
+    return log
+
+
+def test_sim_satA_wise_takes_the_gpu_freed_when_its_ft_and_lpft_finish_together(monkeypatch, tmp_path):
+    def hours(n):
+        return 0.3 if n.startswith(("features", "lp_")) else 3.5 if n.startswith(("ft_", "lpft_")) else 0.7
+    log = _sim_satA(monkeypatch, tmp_path, hours)
+    names = [n for _, _, n in log]
+    sat_ft, sat_lpft = ks.run_name("dinov3_vitl16_sat", "ft"), ks.run_name("dinov3_vitl16_sat", "lpft")
+    i = max(names.index(sat_ft), names.index(sat_lpft))
+    assert set(names[i + 1:i + 3]) == {f"wise_{sat_lpft}", ks.run_name("dinov3_vitl16_web", "ft")}, names
+
+
+def test_satA_satP_split_and_the_satB_priority_order(tmp_path):
+    ctx = _ctx(tmp_path, robust="lpft")
+    a = [j.name for j in ks.plan("satA", ctx)]
+    assert not any("prithvi" in n for n in a) and any("satlas" in n for n in a)
+    p = [j.name for j in ks.plan("satP", ctx) if j.gpu]
+    pr = "prithvi_eo2_300m"
+    assert p == ["features_" + pr, "lp_" + pr, ks.run_name(pr, "ft"), ks.run_name(pr, "lpft"),
+                 "wise_" + ks.run_name(pr, "lpft")]
+    b = [j.name for j in ks.plan("satB", ctx) if j.gpu]
+    clip, dino = "clip_vitl14", "dinov3_vitl16_sat"
+    own = []
+    for k in ("clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14"):
+        own += [f"zshead_{k}", f"zeroshot_{k}", f"features_{k}", f"lp_{k}"]
+    own += [ks.run_name(clip, "ft"), ks.run_name(clip, "ft_zs"), ks.run_name(dino, "ft", 1), ks.run_name(dino, "ft", 2),
+            ks.run_name(dino, "lpft", 1), ks.run_name(dino, "lpft", 2), ks.run_name(clip, "lpft"),
+            "wise_" + ks.run_name(clip, "lpft"), "wise_" + ks.run_name(clip, "ft_zs")]
+    assert b[:len(own)] == own
+    sat_a_gpu = [j.name for j in ks.plan("satA", ctx) if j.gpu]
+    assert b[len(own):] == sat_a_gpu   # satA carry-over, lowest priority, nothing twice
+    # --clip-full adds keys; clip_vitl14 is always fully treated
+    b2 = [j.name for j in ks.plan("satB", _ctx(tmp_path, robust="wise", clip_full=("remoteclip_vitl14",)))]
+    for k in ("clip_vitl14", "remoteclip_vitl14"):
+        for m in ("ft", "ft_zs", "lpft"):
+            assert ks.run_name(k, m) in b2
+    assert b2.index(ks.run_name("remoteclip_vitl14", "ft")) > b2.index("wise_" + ks.run_name(clip, "ft_zs"))
+    assert b2.index(ks.run_name("remoteclip_vitl14", "ft")) < b2.index("features_dinov3_vitl16_sat")
+    assert not any(n.startswith(("ft_skyclip", "lpft_skyclip")) for n in b2)
+    # satC: its reweighted FT first, then satB's jobs, then satA's leftovers
+    c = [j.name for j in ks.plan("satC", _ctx(tmp_path, robust="lpft", africa="satlas_swinv2b")) if j.gpu]
+    assert c == [ks.run_name("satlas_swinv2b", "ft", loss_weights="region_class")] + b
+
+
+def test_clip_features_wait_for_the_zero_shot_head_download(tmp_path):
+    jobs = {j.name: j for j in ks.plan("satB", _ctx(tmp_path, robust="lpft"))}
+    for k in ("clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14"):
+        f = jobs[f"features_{k}"]
+        assert f.deps == (f"zshead_{k}",) and f.always   # runs even if the zero-shot head failed
+
+
+def test_satB_handoff_keeps_satAs_pending_wise_theta1_and_unfinished_last_pt(tmp_path):
+    ctx = _ctx(tmp_path, robust="lpft")
+    jobs = ks.plan("satB", ctx)
+    lpft = ks.run_name("satlas_swinv2b", "lpft")
+    ck = Path(ctx.ckpt)
+    (ck / lpft).mkdir(parents=True)
+    (ck / lpft / "final.pt").write_text("w")
+    ft_web = ks.run_name("dinov3_vitl16_web", "ft")
+    (ck / ft_web).mkdir(parents=True)
+    (ck / ft_web / "last.pt").write_text("w")
+    copied = ks.handoff(jobs, {f"wise_{lpft}": "deferred"}, ctx)
+    assert sorted(str(Path(c).relative_to(Path(ctx.work) / "checkpoints")) for c in copied) == [
+        f"{ft_web}/last.pt", f"{lpft}/final.pt"]
+
+
+def test_run_stage_preflights_before_adopting_and_always_hands_off(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(ks, "adopt_checkpoints", lambda c: calls.append("adopt") or [])
+    monkeypatch.setattr(ks, "handoff", lambda jobs, st, c: calls.append("handoff") or [])
+    with pytest.raises(SystemExit, match="resume-from"):
+        ks.run_stage("satB", _ctx(tmp_path, robust="lpft"))
+    assert calls == []   # a failed preflight touches nothing
+
+    def boom(jobs, ctx, **kw):
+        raise RuntimeError("scheduler bug")
+    monkeypatch.setattr(ks, "run_jobs", boom)
+    with pytest.raises(RuntimeError, match="scheduler bug"):
+        ks.run_stage("satA", _ctx(tmp_path))
+    assert calls == ["adopt", "handoff"]

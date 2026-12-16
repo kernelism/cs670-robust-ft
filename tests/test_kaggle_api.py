@@ -215,11 +215,13 @@ def test_code_upload_is_git_head_with_one_rft_package(tmp_path):
 
 # ----------------------------------------------------------------------------- satellite stages (dry run)
 SIX = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "clip_vitl14", "skyclip_vitl14")
+DATA = ("--data", "someone/cs670-run2")
+SAT_A = ("dinov3_vitl16_sat", "dinov3_vitl16_web", "satlas_swinv2b")
 
 
 def _sat_cmds(monkeypatch, *argv):
     """kaggle_api's own --dry-run preview of the generated notebook; returns the recorded shell commands."""
-    a = _launch_args(*argv)
+    a = _launch_args(*argv, *DATA)
     nb = make_notebooks.kaggle_notebook(K.launch_params(a))
     return K.preview_commands(nb)
 
@@ -239,40 +241,50 @@ def test_session0_dry_run_smokes_all_six_on_both_gpus_and_merges(monkeypatch):
     assert len(merge) == 1 and merge[0].endswith("--out /kaggle/working/outputs/session0.json")
 
 
-def test_satA_dry_run_commands(monkeypatch):
-    cmds = _sat_cmds(monkeypatch, "--stages", "satA")
-    four = ("dinov3_vitl16_sat", "dinov3_vitl16_web", "satlas_swinv2b", "prithvi_eo2_300m")
-    for k in four:
+def _check_full_family(cmds, keys):
+    cmds = [c for c in cmds if "region_class" not in c]   # satC's reweighted FT is checked on its own
+    for k in keys:
         assert len(_by(cmds, f"rft.features --backbone {k} ", "--out <SCRATCH>/features/")) == 1
         lp = _by(cmds, "rft.linear_probe", f"--backbone {k} ")
         assert len(lp) == 1 and f"--config configs/{k}.yaml" in lp[0]
-        ft = _by(cmds, f"rft.sweep configs/{k}.yaml --method ft ")
+        ft = _by(cmds, f"rft.sweep configs/{k}.yaml --method ft --seeds 0 ")
         assert len(ft) == 1 and "--ckpt_dir <SCRATCH>/checkpoints" in ft[0] and "--deadline" in ft[0]
-    for k in four[:3]:
-        assert len(_by(cmds, f"rft.sweep configs/{k}.yaml --method lpft ")) == 1
-        w = _by(cmds, "rft.wise", f"--backbone {k} ")
+        assert len(_by(cmds, f"rft.sweep configs/{k}.yaml --method lpft --seeds 0 ")) == 1
+        w = _by(cmds, "rft.wise", f"--backbone {k} ", f"lpft_{k}_lr3e-05_s0/final.pt")
         assert len(w) == 1 and f"--config configs/{k}.yaml" in w[0]
         assert f"--lp_head /kaggle/working/outputs/lp_{k}/head.pt" in w[0]
         assert f"--ft_ckpt <SCRATCH>/checkpoints/lpft_{k}_lr3e-05_s0/final.pt" in w[0] and "best.pt" not in w[0]
-    assert not _by(cmds, "configs/prithvi_eo2_300m.yaml --method lpft") and not _by(cmds, "rft.wise", "prithvi")
-    assert not _by(cmds, "clip")
-    # wilds_eval on every finished run: 4 LP + 4 FT + 3 LP-FT + 3 WiSE (all alphas of each)
+
+
+def test_satA_dry_run_commands(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satA")
+    _check_full_family(cmds, SAT_A)
+    assert not _by(cmds, "prithvi") and not _by(cmds, "clip")
+    # wilds_eval on every finished run: 3 LP + 3 FT + 3 LP-FT + 3 WiSE (all alphas of each)
     ev = _by(cmds, "rft.wilds_eval")
-    assert len(ev) == 14
+    assert len(ev) == 12
     wise_ev = [c for c in ev if "/wise_" in c]
     assert len(wise_ev) == 3 and all(c.count("/a") == 7 for c in wise_ev)
+
+
+def test_satP_dry_run_is_prithvis_whole_family(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satP")
+    _check_full_family(cmds, ("prithvi_eo2_300m",))
+    assert all("prithvi" in c for c in cmds if "rft." in c)
+    assert len(_by(cmds, "rft.wilds_eval")) == 4
 
 
 @pytest.mark.parametrize("robust", ["lpft", "wise"])
 def test_satB_dry_run_commands(monkeypatch, robust):
     cmds = _sat_cmds(monkeypatch, "--stages", "satB", "--sat-robust", robust)
-    for k in ("clip_vitl14", "skyclip_vitl14"):
+    for k in ("clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14"):
         assert len(_by(cmds, f"rft.zeroshot --backbone {k} --out /kaggle/working/outputs/zeroshot_{k}/head.pt")) == 1
         assert len(_by(cmds, f"rft.evaluate --backbone {k} --run zeroshot_{k} ")) == 1
         lp = _by(cmds, "rft.linear_probe", f"--backbone {k} ")
         assert len(lp) == 1 and f"--config configs/{k}.yaml" in lp[0]
-    # SkyCLIP: features, LP, zero-shot only
-    assert not _by(cmds, "rft.sweep configs/skyclip_vitl14.yaml") and not _by(cmds, "rft.wise", "skyclip")
+    # SkyCLIP and RemoteCLIP: features, LP, zero-shot only
+    for k in ("skyclip", "remoteclip"):
+        assert not _by(cmds, f"rft.sweep configs/{k}_vitl14.yaml") and not _by(cmds, "rft.wise", k)
     # CLIP-L: ft (random head), ft_zs, lpft, WiSE from the LP head and wise_zs from the zero-shot head
     for m in ("ft", "ft_zs", "lpft"):
         assert len(_by(cmds, f"rft.sweep configs/clip_vitl14.yaml --method {m} --seeds 0 ")) == 1
@@ -288,34 +300,46 @@ def test_satB_dry_run_commands(monkeypatch, robust):
         assert len(_by(cmds, f"configs/dinov3_vitl16_sat.yaml --method lpft --seeds {seed} ")) == 1
         ws = _by(cmds, "rft.wise", f"lpft_dinov3_vitl16_sat_lr3e-05_s{seed}/final.pt")
         assert len(ws) == (1 if robust == "wise" else 0)
-    assert not _by(cmds, "dinov3_vitl16_sat.yaml --method ft --seeds 0") and not _by(cmds, "rft.features", "dinov3")
     assert not _by(cmds, "best.pt")
+    # satA's jobs carried over after satB's own (skipped at run time when already done)
+    _check_full_family(cmds, SAT_A)
+    first_sat_a = cmds.index(_by(cmds, "rft.features --backbone dinov3_vitl16_sat ")[0])
+    assert all(cmds.index(c) < first_sat_a for c in _by(cmds, "rft.sweep configs/clip_vitl14.yaml"))
 
 
-def test_satB_full_treatment_list_is_a_parameter(monkeypatch):
-    cmds = _sat_cmds(monkeypatch, "--stages", "satB", "--sat-robust", "lpft", "--clip-full", "clip_vitl14",
-                     "skyclip_vitl14")
-    assert len(_by(cmds, "rft.sweep configs/skyclip_vitl14.yaml")) == 3 and len(_by(cmds, "rft.wise", "skyclip")) == 2
+def test_satB_clip_full_adds_keys_and_keeps_clip_l(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satB", "--sat-robust", "lpft", "--clip-full", "remoteclip_vitl14")
+    assert len(_by(cmds, "rft.sweep configs/remoteclip_vitl14.yaml")) == 3 and len(_by(cmds, "rft.wise", "remoteclip")) == 2
+    assert len(_by(cmds, "rft.sweep configs/clip_vitl14.yaml")) == 3 and len(_by(cmds, "rft.wise", "--backbone clip_vitl14 ")) == 2
 
 
-def test_satC_dry_run_is_the_reweighted_ft_on_the_chosen_backbone(monkeypatch):
-    cmds = _sat_cmds(monkeypatch, "--stages", "satC", "--africa-backbone", "satlas_swinv2b")
+def test_satC_dry_run_is_the_reweighted_ft_then_the_carried_over_jobs(monkeypatch):
+    cmds = _sat_cmds(monkeypatch, "--stages", "satC", "--africa-backbone", "satlas_swinv2b", "--sat-robust", "lpft")
     ft = _by(cmds, "rft.sweep")
-    assert len(ft) == 1 and ft[0].split("CUDA_VISIBLE_DEVICES=0 ")[1].startswith(
+    assert ft[0].split("CUDA_VISIBLE_DEVICES=0 ")[1].startswith(
         "python -m rft.sweep configs/satlas_swinv2b.yaml --method ft ")
     assert " -- " in ft[0] and "--loss_weights region_class" in ft[0].split(" -- ")[1]
+    assert len(_by(cmds, "region_class")) == 1
     assert _by(cmds, "rft.wilds_eval", "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0_rwrc")
+    assert _by(cmds, "configs/dinov3_vitl16_sat.yaml --method lpft --seeds 2 ")   # satB carry-over
+    _check_full_family(cmds, SAT_A)                                                # satA carry-over
 
 
 def test_satellite_stage_parameters_are_required_and_budget_defaults(monkeypatch):
     with pytest.raises(SystemExit, match="sat-robust"):
-        K.launch_params(_launch_args("--stages", "satB"))
+        K.launch_params(_launch_args("--stages", "satB", *DATA))
     with pytest.raises(SystemExit, match="africa-backbone"):
-        K.launch_params(_launch_args("--stages", "satC"))
-    p = K.launch_params(_launch_args("--stages", "satB", "--sat-robust", "wise"))
+        K.launch_params(_launch_args("--stages", "satC", "--sat-robust", "lpft", *DATA))
+    with pytest.raises(SystemExit, match="sat-robust"):
+        K.launch_params(_launch_args("--stages", "satC", "--africa-backbone", "satlas_swinv2b", *DATA))
+    for stage in ("session0", "satA", "satP"):
+        with pytest.raises(SystemExit, match="--data"):
+            K.launch_params(_launch_args("--stages", stage))
+    p = K.launch_params(_launch_args("--stages", "satB", "--sat-robust", "wise", *DATA))
     assert p["MAX_HOURS"] == 11.5 and p["SAT_ROBUST"] == "wise" and "AFRICA_BACKBONE" not in p
     assert K.launch_params(_launch_args("--stages", "ft"))["MAX_HOURS"] == 11
-    assert K.launch_params(_launch_args("--stages", "satA", "--max-hours", "10"))["MAX_HOURS"] == 10
+    assert K.launch_params(_launch_args("--stages", "satA", "--max-hours", "10", *DATA))["MAX_HOURS"] == 10
+    assert K.launch_params(_launch_args("--stages", "satP", *DATA))["STAGES"] == ["satP"]
 
 
 def test_launch_attaches_data_and_refuses_an_incomplete_resume_source(monkeypatch, tmp_path):
@@ -333,3 +357,15 @@ def test_launch_attaches_data_and_refuses_an_incomplete_resume_source(monkeypatc
     K.cmd_launch(a)
     meta = json.loads((tmp_path / "_kernels" / "cs670-test" / "kernel-metadata.json").read_text())
     assert meta["kernel_sources"] == ["someone/cs670-sata", "someone/cs670-run2"]
+    assert meta["dataset_sources"] == [K.CODE_DATASET]
+
+
+def test_a_teammate_launches_satP_with_his_own_code_dataset(monkeypatch, tmp_path):
+    monkeypatch.setattr(K, "RUNS_DIR", tmp_path)
+    monkeypatch.setattr(K, "is_dataset", lambda ref: True)
+    monkeypatch.setattr(K, "push_kernel", lambda folder: None)
+    a = _launch_args("--stages", "satP", "--data", "mate/fmow-compact", "--code-dataset", "mate/cs670-code")
+    a.dry_run = False
+    K.cmd_launch(a)
+    meta = json.loads((tmp_path / "_kernels" / "cs670-test" / "kernel-metadata.json").read_text())
+    assert meta["dataset_sources"] == ["mate/cs670-code", "mate/fmow-compact"]

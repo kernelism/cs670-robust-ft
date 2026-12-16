@@ -1,19 +1,24 @@
-"""Kaggle stages of the satellite round: session0, satA, satB, satC (docs/superpowers/plans/2026-12-15-...).
+"""Kaggle stages of the satellite round: session0, satA, satB, satC, satP (docs/superpowers/plans/2026-12-15-...).
 
 The notebook's stage cell (scripts/make_notebooks.py) calls `run_stage(stage, ctx)`. A stage is a list of jobs in
 priority order with dependencies; `run_jobs` keeps one GPU job per GPU (T4 x2) and runs the CPU jobs (wilds_eval,
-merges) in between. Every command goes through `subprocess.run(<shell string>, shell=True)`, so a dry run
-(`scripts/kaggle_api.py launch --dry-run`, tests) records every command without running anything.
+merges) in between. After every start the scan restarts from the highest-priority job. GPU jobs run as
+`subprocess.Popen(<shell string>, shell=True, start_new_session=True)` (one process group each, so the deadline
+watchdog can kill the whole group); CPU jobs and dry runs go through `subprocess.run(<shell string>, shell=True)`, so
+a dry run (`scripts/kaggle_api.py launch --dry-run`, tests) records every command without running anything.
 
   session0  smoke_backbones on CUDA for the six backbones (one process per GPU): micro 32 then 16 (+ grad
             checkpointing on OOM), AMP, img/s train + eval, peak memory, kNN-1 + zero-shot sanity, weight sha256
             -> outputs/session0.json.
-  satA      DINOv3-sat, DINOv3-web, Satlas: features -> LP -> FT, LP-FT -> WiSE (LP head + LP-FT final.pt);
-            Prithvi: features -> LP -> FT.
-  satB      CLIP keys (clip_vitl14, skyclip_vitl14): features -> LP, zero-shot head -> zero-shot eval. Keys in
-            CLIP_FULL (default clip_vitl14) also get FT (random head), ft_zs, LP-FT, WiSE (LP start) and wise_zs
-            (zero-shot start). DINOv3-sat seeds 1-2: FT and the robust variant passed as SAT_ROBUST (lpft | wise).
-  satC      Africa fix: FT with --loss_weights region_class (run name ..._rwrc) on AFRICA_BACKBONE.
+  satA      DINOv3-sat, DINOv3-web, Satlas: features -> LP -> FT, LP-FT -> WiSE (LP head + LP-FT final.pt).
+  satB      in priority order: CLIP keys (clip_vitl14, skyclip_vitl14, remoteclip_vitl14) zero-shot head ->
+            zero-shot eval, features -> LP; CLIP-L FT (random head, the ERM anchor) and ft_zs; DINOv3-sat seeds 1-2
+            FT, then their robust variant SAT_ROBUST (lpft | wise); CLIP-L LP-FT, WiSE (LP start), wise_zs
+            (zero-shot start); the same full family for every extra CLIP_FULL key; then satA's jobs (carry-over).
+  satC      Africa fix: FT with --loss_weights region_class (run name ..._rwrc) on AFRICA_BACKBONE, then satB's
+            jobs and satA's (carry-over, so both GPUs stay busy; needs SAT_ROBUST too).
+  satP      Prithvi (run by a teammate on his own Kaggle account): features -> LP -> FT, LP-FT -> WiSE.
+Carry-over jobs come last and are skipped as "already done" when their results exist (run.json / preds).
 Every finished run (LP, zero-shot, FT, each WiSE alpha) gets `python -m rft.wilds_eval`.
 
 Matched-recipe configs keep the last epoch (keep: last), so a run's evaluated weights are final.pt (there is no
@@ -23,7 +28,12 @@ change after Session 0.
 
 Time: every finetune job gets the stage's absolute --deadline through rft.sweep (stops cleanly before an epoch that
 would end after it; resumable from last.pt); WiSE gets it too (stops before an alpha that would overrun); no GPU job
-starts with under MIN_START_MINUTES left ("deferred").
+starts with under MIN_START_MINUTES left, and a finetune without a last.pt to resume from not with under
+FRESH_START_MINUTES left ("deferred"). A watchdog kills every GPU job still running KILL_GRACE_MINUTES after the
+deadline (os.killpg on its process group) so the handoff always runs before Kaggle's 12 h stop.
+
+Failures: a failed job is reported (log tail, outputs/<stage>_status.json) and the stage still ends normally, so the
+kernel ends COMPLETE and the next version can --resume-from it; only setup/preflight errors raise.
 
 Disk: checkpoints, features and weight caches live on SCRATCH (not saved by Kaggle). Finished runs are recognised
 from outputs/<run>/run.json, never from a checkpoint, so nothing needs a finished run's weights except a WiSE that
@@ -35,9 +45,11 @@ SCRATCH.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -46,13 +58,14 @@ from pathlib import Path
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
-SAT_STAGES = ("session0", "satA", "satB", "satC")
+SAT_STAGES = ("session0", "satA", "satB", "satC", "satP")
 SAT_KEYS = ("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "clip_vitl14",
-            "skyclip_vitl14")
+            "skyclip_vitl14", "remoteclip_vitl14")
 SATA_FULL = ("dinov3_vitl16_sat", "dinov3_vitl16_web", "satlas_swinv2b")   # LP, FT, LP-FT, WiSE
-SATA_FT_ONLY = ("prithvi_eo2_300m",)                                         # LP, FT
-CLIP_KEYS = ("clip_vitl14", "skyclip_vitl14")                                # satB: LP + zero-shot for each
-CLIP_FULL_DEFAULT = ("clip_vitl14",)   # SkyCLIP's image tower is ~0.05% from CLIP-L's: no FT family for it
+SATP_KEY = "prithvi_eo2_300m"                                              # satP: LP, FT, LP-FT, WiSE
+CLIP_KEYS = ("clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14")         # satB: LP + zero-shot for each
+CLIP_ANCHOR = "clip_vitl14"            # always gets the full FT family (the ERM anchor vs the leaderboard)
+CLIP_FULL_DEFAULT = (CLIP_ANCHOR,)     # SkyCLIP's image tower is ~0.05% from CLIP-L's: no FT family by default
 HEADLINE_KEY, HEADLINE_SEEDS = "dinov3_vitl16_sat", (1, 2)
 ROBUST = ("lpft", "wise")
 SESSION0_SPLIT = (("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b"),
@@ -61,7 +74,11 @@ SESSION0_MICRO = (32, 16)
 SESSION0_STEPS = 20
 EVAL_SPLITS = ("id_val", "id_test", "val", "test")
 SPLITS = ("train",) + EVAL_SPLITS
-MIN_START_MINUTES = 10
+MIN_START_MINUTES = 10      # no GPU job starts with less left before the deadline
+FRESH_START_MINUTES = 60    # ... and no finetune without a last.pt to resume from with less than this left
+KILL_GRACE_MINUTES = 15     # watchdog: GPU jobs still running this long after the deadline are killed
+KILL_TERM_WAIT_S = 60       # SIGTERM -> wait -> SIGKILL
+WATCH_POLL_S = 30
 DONE = ("done", "already done")
 TAIL_LINES = 40
 
@@ -78,7 +95,7 @@ class Ctx:
     extra: str = ""      # appended to every finetune command (after `--`)
     robust: str | None = None
     africa: str | None = None
-    clip_full: tuple = CLIP_FULL_DEFAULT
+    clip_full: tuple = CLIP_FULL_DEFAULT   # CLIP keys with the full FT family, besides CLIP_ANCHOR (always)
     gpus: tuple = ("0", "1")
     dry_run: bool = False
 
@@ -93,6 +110,7 @@ class Job:
     ready: Callable[[], str | None] | None = None   # None, or why it cannot start (checked once deps are done)
     always: bool = False                       # run once deps finished, whatever their status
     ckpt_needed: str | None = None             # checkpoint a later session needs while this job is not done
+    resume_ckpt: str | None = None             # finetune: last.pt it resumes from (absent -> fresh start)
 
 
 # ------------------------------------------------------------------------------------------------ config helpers
@@ -148,7 +166,7 @@ def _dl(ctx: Ctx) -> str:
     return f" --deadline {ctx.deadline:.0f}" if ctx.deadline else ""
 
 
-def features_job(ctx: Ctx, key: str) -> Job:
+def features_job(ctx: Ctx, key: str, deps=(), always: bool = False) -> Job:
     fdir = Path(ctx.feat) / key
 
     def done():   # cached features, or the LP they feed is already finished (features are not saved on Kaggle)
@@ -156,7 +174,7 @@ def features_job(ctx: Ctx, key: str) -> Job:
         return (all((fdir / f"{s}{x}.npy").exists() for s in SPLITS for x in ("", "_idx", "_y"))
                 or ((lp / "head.pt").exists() and (lp / "run.json").exists()))
     return Job(f"features_{key}", f"python -m rft.features --backbone {key} --data_dir {ctx.data} --out {fdir} "
-               f"--weights_log {ctx.out}/weights/{key}.json", done=done)
+               f"--weights_log {ctx.out}/weights/{key}.json", done=done, deps=tuple(deps), always=always)
 
 
 def lp_job(ctx: Ctx, key: str) -> Job:
@@ -189,7 +207,8 @@ def ft_job(ctx: Ctx, key: str, method: str, seed: int = 0, loss_weights: str | N
     extra = f" {ctx.extra.strip()}" if ctx.extra and ctx.extra.strip() else ""
     cmd = (f"python -m rft.sweep configs/{key}.yaml --method {method} --seeds {seed} --index 0{_dl(ctx)} -- "
            f"--data_dir {ctx.data} --out_dir {ctx.out} --ckpt_dir {ctx.ckpt}{lw}{extra}")
-    return Job(run, cmd, deps=tuple(deps), done=lambda: _run_done(ctx, run), ready=ready)
+    return Job(run, cmd, deps=tuple(deps), done=lambda: _run_done(ctx, run), ready=ready,
+               resume_ckpt=f"{ctx.ckpt}/{run}/last.pt")
 
 
 def wise_job(ctx: Ctx, key: str, ft_run: str, head: str, deps=()) -> Job:
@@ -243,6 +262,14 @@ def _cheap(ctx: Ctx, key: str) -> list[Job]:
     return [features_job(ctx, key), *with_eval(ctx, lp)]
 
 
+def _clip_cheap(ctx: Ctx, key: str) -> list[Job]:
+    """Zero-shot head + eval, features + LP. features waits for the zero-shot head (same weight download: no two
+    processes fetch/extract one checkpoint at once) but runs whatever the head's status (always=True)."""
+    lp = lp_job(ctx, key)
+    return [zs_head_job(ctx, key), *with_eval(ctx, zs_eval_job(ctx, key)),
+            features_job(ctx, key, deps=(f"zshead_{key}",), always=True), *with_eval(ctx, lp)]
+
+
 def _ft_lpft_wise(ctx: Ctx, key: str, seed: int = 0, lp_dep: bool = True, ft: bool = True, lpft: bool = True,
                   wise: bool = True) -> list[Job]:
     jobs = []
@@ -260,61 +287,85 @@ def _ft_lpft_wise(ctx: Ctx, key: str, seed: int = 0, lp_dep: bool = True, ft: bo
     return jobs
 
 
+def _clip_anchor_ft(ctx: Ctx, key: str) -> list[Job]:
+    """FT from a random head (the ERM anchor) and ft_zs (from the zero-shot head)."""
+    return [*with_eval(ctx, ft_job(ctx, key, "ft")),
+            *with_eval(ctx, ft_job(ctx, key, "ft_zs", deps=(f"zshead_{key}",)))]
+
+
+def _clip_lpft_wise(ctx: Ctx, key: str) -> list[Job]:
+    """LP-FT + WiSE (LP head start) and wise_zs (zero-shot head start, theta1 = ft_zs)."""
+    ft_zs = run_name(key, "ft_zs")
+    w = wise_job(ctx, key, ft_zs, zs_head_path(ctx, key), deps=(ft_zs, f"zshead_{key}"))
+    return [*_ft_lpft_wise(ctx, key, ft=False), *with_eval(ctx, w, wise_alpha_dirs(ctx, key, w.name))]
+
+
+def _carry_over(jobs: list[Job], later: list[Job]) -> list[Job]:
+    """jobs, then the jobs of `later` not already in it (by name) at the lowest priority."""
+    names = {j.name for j in jobs}
+    return jobs + [j for j in later if j.name not in names]
+
+
 def plan_satA(ctx: Ctx) -> list[Job]:
     jobs = []
-    for key in SATA_FULL + SATA_FT_ONLY:          # cheap first: features + LP (+ wilds_eval) for every backbone
+    for key in SATA_FULL:                         # cheap first: features + LP (+ wilds_eval) for every backbone
         jobs += _cheap(ctx, key)
     for key in SATA_FULL:
         jobs += _ft_lpft_wise(ctx, key)
-    for key in SATA_FT_ONLY:
-        jobs += _ft_lpft_wise(ctx, key, lpft=False)
     return jobs
 
 
+def plan_satP(ctx: Ctx) -> list[Job]:
+    return _cheap(ctx, SATP_KEY) + _ft_lpft_wise(ctx, SATP_KEY)
+
+
+def clip_full_keys(ctx: Ctx) -> tuple:
+    """CLIP keys with the full FT family: CLIP_ANCHOR always, plus ctx.clip_full (--clip-full adds keys)."""
+    return (CLIP_ANCHOR,) + tuple(dict.fromkeys(k for k in ctx.clip_full or () if k != CLIP_ANCHOR))
+
+
 def clip_keys(ctx: Ctx) -> tuple:
-    return CLIP_KEYS + tuple(k for k in ctx.clip_full if k not in CLIP_KEYS)
+    return CLIP_KEYS + tuple(k for k in clip_full_keys(ctx) if k not in CLIP_KEYS)
 
 
 def plan_satB(ctx: Ctx) -> list[Job]:
     jobs = []
-    for key in clip_keys(ctx):                     # cheap first: features, LP, zero-shot head + eval
-        jobs += [zs_head_job(ctx, key), *with_eval(ctx, zs_eval_job(ctx, key)), *_cheap(ctx, key)]
-    for key in ctx.clip_full:                      # pipeline anchor (CLIP-L ERM vs the leaderboard): ft_zs, ft
-        zs = zs_head_path(ctx, key)
-        j = ft_job(ctx, key, "ft_zs", deps=(f"zshead_{key}",))
-        w = wise_job(ctx, key, j.name, zs, deps=(j.name, f"zshead_{key}"))
-        jobs += [*with_eval(ctx, j), *with_eval(ctx, w, wise_alpha_dirs(ctx, key, w.name)),
-                 *with_eval(ctx, ft_job(ctx, key, "ft"))]
-    for seed in HEADLINE_SEEDS:                    # headline: DINOv3-sat FT + its id_val-selected robust variant
-        jobs += _ft_lpft_wise(ctx, HEADLINE_KEY, seed, lp_dep=False, wise=ctx.robust == "wise")
-    for key in ctx.clip_full:
-        jobs += _ft_lpft_wise(ctx, key, ft=False)
-    return jobs
+    for key in clip_keys(ctx):                     # cheap first: zero-shot head + eval, features, LP
+        jobs += _clip_cheap(ctx, key)
+    jobs += _clip_anchor_ft(ctx, CLIP_ANCHOR)      # CLIP-L ERM anchor (vs the leaderboard) + ft_zs
+    for seed in HEADLINE_SEEDS:                    # headline: DINOv3-sat FT seeds 1-2 ...
+        jobs += _ft_lpft_wise(ctx, HEADLINE_KEY, seed, lp_dep=False, lpft=False)
+    for seed in HEADLINE_SEEDS:                    # ... then its id_val-selected robust variant
+        jobs += _ft_lpft_wise(ctx, HEADLINE_KEY, seed, lp_dep=False, ft=False, wise=ctx.robust == "wise")
+    jobs += _clip_lpft_wise(ctx, CLIP_ANCHOR)
+    for key in clip_full_keys(ctx)[1:]:            # --clip-full extras
+        jobs += _clip_anchor_ft(ctx, key) + _clip_lpft_wise(ctx, key)
+    return _carry_over(jobs, plan_satA(ctx))
 
 
 def plan_satC(ctx: Ctx) -> list[Job]:
-    return with_eval(ctx, ft_job(ctx, ctx.africa, "ft", loss_weights="region_class"))
+    return _carry_over(with_eval(ctx, ft_job(ctx, ctx.africa, "ft", loss_weights="region_class")), plan_satB(ctx))
 
 
-PLANS = dict(session0=plan_session0, satA=plan_satA, satB=plan_satB, satC=plan_satC)
+PLANS = dict(session0=plan_session0, satA=plan_satA, satB=plan_satB, satC=plan_satC, satP=plan_satP)
 
 
 def validate(stages, robust=None, africa=None, clip_full=CLIP_FULL_DEFAULT) -> None:
     """Reject bad stage parameters before anything runs."""
     from .models import BACKBONES, backbone_spec
 
-    if "satB" in stages:
+    if "satC" in stages and africa not in SAT_KEYS:
+        raise SystemExit(f"satC needs AFRICA_BACKBONE = one of {SAT_KEYS} (the best OOD test backbone from "
+                         f"satA/satB, chosen by hand), got {africa!r}")
+    if "satB" in stages or "satC" in stages:   # satC carries satB's jobs over
         if robust not in ROBUST:
-            raise SystemExit(f"satB needs SAT_ROBUST = 'lpft' or 'wise' (DINOv3-sat's id_val-selected robust variant "
-                             f"from satA), got {robust!r}")
+            raise SystemExit(f"satB/satC need SAT_ROBUST = 'lpft' or 'wise' (DINOv3-sat's id_val-selected robust "
+                             f"variant from satA), got {robust!r}")
         for k in clip_full or ():
             if k not in BACKBONES or not backbone_spec(k)["has_text_tower"]:
                 raise SystemExit(f"CLIP_FULL: {k!r} is not a registered backbone with a text tower")
             if not (ROOT / "configs" / f"{k}.yaml").exists():
                 raise SystemExit(f"CLIP_FULL: no configs/{k}.yaml")
-    if "satC" in stages and africa not in SAT_KEYS:
-        raise SystemExit(f"satC needs AFRICA_BACKBONE = one of {SAT_KEYS} (the best OOD test backbone from "
-                         f"satA/satB, chosen by hand), got {africa!r}")
 
 
 def plan(stage: str, ctx: Ctx) -> list[Job]:
@@ -377,15 +428,35 @@ def is_failure(status: str) -> bool:
     return status.startswith("failed") or (status.startswith("blocked") and "failed" in status)
 
 
-def run_jobs(jobs: list[Job], ctx: Ctx, min_start_minutes: float = MIN_START_MINUTES) -> dict:
+def is_unfinished(status: str | None) -> bool:
+    """Resumable by a later version: stopped at the deadline, deferred, killed by the watchdog or blocked by one."""
+    return status is not None and not is_failure(status) and status not in DONE
+
+
+def _kill_group(pid: int, sig) -> None:
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def run_jobs(jobs: list[Job], ctx: Ctx, min_start_minutes: float = MIN_START_MINUTES,
+             fresh_start_minutes: float = FRESH_START_MINUTES, kill_grace_minutes: float = KILL_GRACE_MINUTES,
+             poll_s: float | None = None, status: dict | None = None) -> dict:
     """Run jobs in priority order: a job starts once its deps are done; GPU jobs one per GPU, CPU jobs inline.
-    Returns {job name: status}; statuses: done, already done, incomplete (resumable), deferred (deadline),
-    blocked (<dep>: <its status>), failed (exit N | not ready: why)."""
-    status, info = {}, {}
+    After each start the scan restarts from the top, so a high-priority job whose deps just finished is never
+    passed over for a lower one. Returns {job name: status} (filled into `status` if given); statuses: done,
+    already done, incomplete (resumable), deferred (deadline), killed (watchdog, resumable), blocked (<dep>: <its
+    status>), failed (exit N | not ready: why)."""
+    status = {} if status is None else status
+    info = {}
+    run_jobs.info = info
+    poll_s = WATCH_POLL_S if poll_s is None else poll_s
     pending = list(jobs)
     free = [str(g) for g in ctx.gpus]
     finished = queue.Queue()
-    running = {}
+    running, procs, killed = {}, {}, set()
+    kill_at = ctx.deadline + kill_grace_minutes * 60 if ctx.deadline is not None else None
     if ctx.logs and not ctx.dry_run:
         Path(ctx.logs).mkdir(parents=True, exist_ok=True)
 
@@ -397,7 +468,12 @@ def run_jobs(jobs: list[Job], ctx: Ctx, min_start_minutes: float = MIN_START_MIN
 
         def work():
             try:
-                rc = subprocess.run(shell, shell=True).returncode
+                if ctx.dry_run:
+                    rc = subprocess.run(shell, shell=True).returncode
+                else:   # own session = own process group: the watchdog kills the shell and all its children
+                    p = subprocess.Popen(shell, shell=True, start_new_session=True)
+                    procs[job.name] = p
+                    rc = p.wait()
             except Exception as e:   # noqa: BLE001  (report, keep the other GPU going)
                 print(f"!!! {job.name}: {type(e).__name__}: {e}", flush=True)
                 rc = -1
@@ -409,67 +485,120 @@ def run_jobs(jobs: list[Job], ctx: Ctx, min_start_minutes: float = MIN_START_MIN
             running[job.name].start()
 
     def collect(job, gpu, rc):
+        if job.name in status:   # already given up on (watchdog): a late exit must not free its GPU twice
+            return
         running.pop(job.name, None)
+        procs.pop(job.name, None)
         free.append(gpu)
         st = _finished_status(ctx, job, rc)
+        if job.name in killed and st not in DONE:
+            st = f"killed ({kill_grace_minutes:g} min after the deadline; resumable)"
         status[job.name] = st
         info[job.name]["hours"] = (time.time() - info[job.name]["t0"]) / 3600
         print(f"[{_now()}] GPU {gpu} {job.name}: {st} ({info[job.name]['hours']:.2f} h)", flush=True)
         if st.startswith("failed") and _log_path(ctx, job) and not ctx.dry_run:
             print(f"---- last {TAIL_LINES} lines of {_log_path(ctx, job)}:\n{_tail(_log_path(ctx, job))}", flush=True)
 
-    while pending or running:
-        changed = False
-        for job in list(pending):
-            dep_st = [status.get(d) for d in job.deps]
-            if any(s is None for s in dep_st):
-                continue
-            bad = [d for d in job.deps if status[d] not in DONE]
-            if bad and not job.always:
-                status[job.name] = f"blocked ({bad[0]}: {status[bad[0]]})"
-            elif not ctx.dry_run and job.done is not None and job.done():
-                status[job.name] = "already done"
-            elif not ctx.dry_run and job.ready is not None and (why := job.ready()):
-                status[job.name] = f"failed (not ready: {why})"
-            elif not job.gpu:
-                print(f"[{_now()}] {job.name}\n  $ {job.cmd}", flush=True)
-                info[job.name] = dict(gpu=None, t0=time.time())
-                rc = subprocess.run(job.cmd, shell=True).returncode
-                status[job.name] = _finished_status(ctx, job, rc)
-                info[job.name]["hours"] = (time.time() - info[job.name]["t0"]) / 3600
-                if status[job.name] != "done":
-                    print(f"!!! {job.name}: {status[job.name]}", flush=True)
-            elif free:
-                if ctx.deadline is not None and ctx.deadline - time.time() < min_start_minutes * 60:
-                    status[job.name] = "deferred"
-                    print(f"[{_now()}] {job.name}: deferred ({(ctx.deadline - time.time()) / 60:.1f} min left "
-                          f"< {min_start_minutes:g} min)", flush=True)
-                else:
-                    pending.remove(job)
-                    start(job, free.pop(0))
-                    changed = True
-                    while not finished.empty():   # dry run: finished synchronously
-                        collect(*finished.get())
+    def watchdog():
+        """Past deadline + grace: SIGTERM every running job's process group, then SIGKILL what is left."""
+        if kill_at is None or time.time() < kill_at or not running:
+            return
+        victims = [n for n in running if n not in killed and n in procs]   # in procs: its Popen exists
+        if not victims:
+            return
+        print(f"[{_now()}] !!! watchdog: {kill_grace_minutes:g} min past the deadline, killing {', '.join(victims)}",
+              flush=True)
+        ps = {n: procs[n] for n in victims}
+        for n, p in ps.items():
+            killed.add(n)
+            _kill_group(p.pid, signal.SIGTERM)
+        t_end = time.time() + KILL_TERM_WAIT_S
+        while time.time() < t_end and any(p.poll() is None for p in ps.values()):
+            time.sleep(0.2)
+        for p in ps.values():   # the shell may be gone while its children are not: always SIGKILL the group
+            _kill_group(p.pid, signal.SIGKILL)
+
+    def wait_one():
+        while True:
+            watchdog()
+            try:
+                collect(*finished.get(timeout=poll_s))
+                return
+            except queue.Empty:
+                if killed and all(n in killed for n in running) and time.time() > kill_at + KILL_TERM_WAIT_S + 60:
+                    for n in list(running):   # SIGKILL sent and still no exit: give up on the thread
+                        print(f"!!! {n}: no exit after SIGKILL; leaving it", flush=True)
+                        j = next(j for j in jobs if j.name == n)
+                        collect(j, info[n]["gpu"], -9)
+                    return
+
+    def too_late(job) -> str | None:
+        if ctx.deadline is None:
+            return None
+        left = ctx.deadline - time.time()
+        need = min_start_minutes
+        if job.resume_ckpt is not None and not Path(job.resume_ckpt).exists():
+            need = max(need, fresh_start_minutes)   # a fresh finetune: under an hour it cannot finish an epoch+eval
+        if left < need * 60:
+            return f"{left / 60:.1f} min left < {need:g} min" + (" (fresh start)" if need > min_start_minutes else "")
+        return None
+
+    try:
+        while pending or running:
+            changed = False
+            for job in list(pending):
+                dep_st = [status.get(d) for d in job.deps]
+                if any(s is None for s in dep_st):
                     continue
-            else:
+                bad = [d for d in job.deps if status[d] not in DONE]
+                if bad and not job.always:
+                    status[job.name] = f"blocked ({bad[0]}: {status[bad[0]]})"
+                elif not ctx.dry_run and job.done is not None and job.done():
+                    status[job.name] = "already done"
+                elif not ctx.dry_run and job.ready is not None and (why := job.ready()):
+                    status[job.name] = f"failed (not ready: {why})"
+                elif not job.gpu:
+                    print(f"[{_now()}] {job.name}\n  $ {job.cmd}", flush=True)
+                    info[job.name] = dict(gpu=None, t0=time.time())
+                    rc = subprocess.run(job.cmd, shell=True).returncode
+                    status[job.name] = _finished_status(ctx, job, rc)
+                    info[job.name]["hours"] = (time.time() - info[job.name]["t0"]) / 3600
+                    if status[job.name] != "done":
+                        print(f"!!! {job.name}: {status[job.name]}", flush=True)
+                elif free:
+                    why_late = too_late(job)
+                    if why_late:
+                        status[job.name] = "deferred"
+                        print(f"[{_now()}] {job.name}: deferred ({why_late})", flush=True)
+                    else:
+                        pending.remove(job)
+                        start(job, free.pop(0))
+                        changed = True
+                        while not finished.empty():   # dry run: finished synchronously
+                            collect(*finished.get())
+                        break   # rescan from the highest-priority job
+                else:
+                    continue
+                pending.remove(job)
+                changed = True
+                if status[job.name] == "already done":
+                    print(f"[{_now()}] {job.name}: already done", flush=True)
+                elif status[job.name].startswith(("blocked", "failed")):
+                    print(f"[{_now()}] {job.name}: {status[job.name]}", flush=True)
+            if changed:
                 continue
-            pending.remove(job)
-            changed = True
-            if status[job.name] == "already done":
-                print(f"[{_now()}] {job.name}: already done", flush=True)
-            elif status[job.name].startswith(("blocked", "failed")):
-                print(f"[{_now()}] {job.name}: {status[job.name]}", flush=True)
-        if changed:
-            continue
-        if running:
-            collect(*finished.get())
-        elif pending:   # nothing can start and nothing runs: unresolvable deps (plan() rejects unknown names)
-            for job in pending:
-                status[job.name] = "blocked (unresolved deps)"
-            pending.clear()
+            if running:
+                wait_one()
+            elif pending:   # nothing can start and nothing runs: unresolvable deps (plan() rejects unknown names)
+                for job in pending:
+                    status[job.name] = "blocked (unresolved deps)"
+                pending.clear()
+    except BaseException:   # scheduler error / interrupt: the jobs run in their own sessions, so kill them
+        for p in list(procs.values()):
+            _kill_group(p.pid, signal.SIGKILL)
+        raise
     for name, i in info.items():
         i["status"] = status[name]
-    run_jobs.info = info
     return status
 
 
@@ -533,19 +662,44 @@ def _disk(ctx: Ctx, when: str) -> None:
 
 
 # ------------------------------------------------------------------------------------------------ entry point
+def write_status(stage: str, jobs: list[Job], status: dict, ctx: Ctx, t0: float) -> dict:
+    info = getattr(run_jobs, "info", {})
+    rep = dict(stage=stage, started=t0, ended=time.time(), deadline=ctx.deadline,
+               jobs={j.name: dict(status=status.get(j.name, "not run"), gpu=info.get(j.name, {}).get("gpu"),
+                                  hours=info.get(j.name, {}).get("hours")) for j in jobs},
+               failed=[j.name for j in jobs if is_failure(status.get(j.name, ""))],
+               unfinished=[j.name for j in jobs if is_unfinished(status.get(j.name))])
+    p = Path(ctx.out) / f"{stage}_status.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rep, indent=1) + "\n")
+    tmp.replace(p)
+    return rep
+
+
 def run_stage(stage: str, ctx: Ctx) -> dict:
+    """Plan, preflight, adopt handed-off checkpoints, run; the handoff and outputs/<stage>_status.json are written
+    whatever happens. Job failures are reported, not raised (the kernel must end COMPLETE for --resume-from);
+    setup / preflight errors raise."""
     jobs = plan(stage, ctx)
+    run_jobs.info = {}
+    status, t0 = {}, time.time()
     if ctx.dry_run:
         print(f"(dry run: {stage}, {len(jobs)} jobs, every job assumed to succeed)")
+        run_jobs(jobs, ctx, status=status)
     else:
+        preflight(stage, ctx)
         Path(ctx.ckpt).mkdir(parents=True, exist_ok=True)
         adopt_checkpoints(ctx)
-        preflight(stage, ctx)
         _disk(ctx, f"before {stage}")
-    status = run_jobs(jobs, ctx)
-    if not ctx.dry_run:
-        handoff(jobs, status, ctx)
-        _disk(ctx, f"after {stage}")
+        try:
+            run_jobs(jobs, ctx, status=status)
+        finally:
+            try:
+                handoff(jobs, status, ctx)
+            finally:
+                write_status(stage, jobs, status, ctx, t0)
+                _disk(ctx, f"after {stage}")
     print(f"\n==== {stage} jobs " + "=" * 60)
     w = max(len(j.name) for j in jobs)
     info = getattr(run_jobs, "info", {})
@@ -554,10 +708,10 @@ def run_stage(stage: str, ctx: Ctx) -> dict:
         print(f"  {j.name:<{w}}  {'cpu' if not j.gpu else 'gpu'}  {'-' if h is None else f'{h:5.2f} h'}  "
               f"{status.get(j.name, 'not run')}")
     bad = [j.name for j in jobs if is_failure(status.get(j.name, ""))]
-    left = [j.name for j in jobs if status.get(j.name) in ("incomplete", "deferred")
-            or status.get(j.name, "").startswith("blocked")]
-    if left and not bad:
+    left = [j.name for j in jobs if is_unfinished(status.get(j.name))]
+    if left:
         print(f"!!! {len(left)} jobs unfinished (deadline): launch the next version with --resume-from this kernel")
     if bad:
-        raise SystemExit(f"{stage}: {len(bad)} jobs failed: {', '.join(bad)}")
+        print(f"!!! {stage}: {len(bad)} jobs failed: {', '.join(bad)} (see the log tails above and "
+              f"outputs/{stage}_status.json); the stage still ends normally so --resume-from works", flush=True)
     return status

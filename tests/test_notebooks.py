@@ -184,6 +184,7 @@ def test_wise_accepts_one_run_name_or_a_list(name, monkeypatch, tmp_path):
     (["satB"], {"SAT_ROBUST": "best"}, "SAT_ROBUST"),
     (["satC"], {}, "AFRICA_BACKBONE"),
     (["satC"], {"AFRICA_BACKBONE": "dinov2_vitb14"}, "AFRICA_BACKBONE"),
+    (["satC"], {"AFRICA_BACKBONE": "satlas_swinv2b"}, "SAT_ROBUST"),
     (["satB"], {"SAT_ROBUST": "lpft", "CLIP_FULL": ["dinov3_vitl16_sat"]}, "CLIP_FULL"),
 ])
 def test_bad_satellite_parameters_stop_before_anything_runs(monkeypatch, tmp_path, stages, ns, match):
@@ -199,8 +200,9 @@ def test_satellite_stages_are_kaggle_only(monkeypatch, tmp_path):
 
 def test_satellite_stage_uses_scratch_and_the_commit_deadline(monkeypatch, tmp_path):
     cmds = _run_stage("kaggle.ipynb", monkeypatch, STAGES=["satC"], AFRICA_BACKBONE="dinov3_vitl16_web",
-                      MAX_HOURS=11.5, T0_AGO=1.0, DRY_RUN=True, SCRATCH="/scratch", **_ns("kaggle.ipynb", tmp_path))
-    ft = [c for c in cmds if "rft.sweep" in c]
+                      SAT_ROBUST="lpft", MAX_HOURS=11.5, T0_AGO=1.0, DRY_RUN=True, SCRATCH="/scratch",
+                      **_ns("kaggle.ipynb", tmp_path))
+    ft = [c for c in cmds if "rft.sweep" in c and "region_class" in c]
     assert len(ft) == 1 and "--ckpt_dir /scratch/checkpoints" in ft[0]
     assert _sweep_deadline(ft[0].split("CUDA_VISIBLE_DEVICES=0 ")[1]) == 1_000_000.0 + 10.5 * 3600
     assert f"> {tmp_path}/logs/ft_dinov3_vitl16_web_lr3e-05_s0_rwrc.log 2>&1" in ft[0]
@@ -214,6 +216,19 @@ def test_kaggle_setup_keeps_the_image_torch_and_caches_off_working():
     assert "pip -q install -r requirements-cloud.txt -c /tmp/rft_constraints.txt" in setup
     assert "pip -q install --no-deps -r requirements-cloud-nodeps.txt" in setup
     assert 'assert md.version("torch") == TORCH_BEFORE' in setup
+    # pip failures inside `!pip` do not stop the cell: the pinned versions are asserted right after it
+    assert 'assert md.version("timm") == "1.0.31"' in setup and "timm==1.0.31" in (
+        ROOT / "requirements-cloud.txt").read_text()
+    assert 'assert md.version("open_clip_torch") == "4.3.0"' in setup
+    assert setup.index('md.version("timm")') > setup.index("requirements-cloud-nodeps.txt")
+    assert "import timm, open_clip" in setup.split('md.version("open_clip_torch")')[1]
     req = (ROOT / "requirements-cloud.txt").read_text()
     assert "open_clip" not in "".join(l for l in req.splitlines(True) if not l.startswith("#"))
     assert "open_clip_torch==4.3.0" in (ROOT / "requirements-cloud-nodeps.txt").read_text()
+
+
+def test_kaggle_notebook_knows_every_satellite_stage():
+    from rft import kaggle_stages
+    nb = json.loads((ROOT / "notebooks" / "kaggle.ipynb").read_text())
+    stage = "".join(nb["cells"][-1]["source"])
+    assert f"SAT_STAGES = {kaggle_stages.SAT_STAGES!r}" in stage and "satP" in kaggle_stages.SAT_STAGES

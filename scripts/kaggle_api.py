@@ -16,7 +16,10 @@
   python scripts/kaggle_api.py launch --name cs670-sat0 --stages session0 --data owner/cs670-run2 [--dry-run]
   python scripts/kaggle_api.py launch --name cs670-satb --stages satB --resume-from owner/cs670-sata \\
       --data owner/cs670-run2 --sat-robust wise
-      satellite stages (rft/kaggle_stages.py); --resume-from must be a COMPLETE kernel version.
+      satellite stages (rft/kaggle_stages.py; --data required); --resume-from must be a COMPLETE kernel version.
+  python scripts/kaggle_api.py launch --name cs670-satp --stages satP --data mate/fmow-compact \\
+      --code-dataset mate/cs670-code
+      Prithvi on a teammate's account: his own copy of the compact data and of the code dataset.
   python scripts/kaggle_api.py status cs670-run3
   python scripts/kaggle_api.py download cs670-run3 --name run3      # skips checkpoints/*.pt/data unless --all
 
@@ -51,7 +54,7 @@ EXCLUDE_DIRS = ("checkpoints", "fmow", "features", "code")   # code/ except its 
 # matches the output files worth downloading: everything except the above and *.pt
 KEEP_PATTERN = r"^(?!(?:checkpoints|fmow|features)/)(?!code/(?!sweep_[^/]*\.log$))(?!.*\.pt$)"
 DONE = {"COMPLETE"}
-SAT_STAGES = ("session0", "satA", "satB", "satC")   # rft/kaggle_stages.py
+from rft.kaggle_stages import SAT_KEYS, SAT_STAGES  # noqa: E402
 SAT_MAX_HOURS = 11.5                               # default budget of a satellite-stage commit (Kaggle stops at 12 h)
 STAGE_CHOICES = ["benchmark", "features", "lp", "ft", "lpft", "ft_zs", "seeds", "wise", "analysis", *SAT_STAGES]
 FAILED = {"ERROR", "CANCEL_REQUESTED", "CANCEL_ACKNOWLEDGED"}
@@ -310,10 +313,14 @@ def launch_params(a):
     if "wise" in a.stages and not wise:
         raise SystemExit("the wise stage needs --wise-runs or --wise-seeds")
     sat = [s for s in a.stages if s in SAT_STAGES]
-    if "satB" in a.stages and a.sat_robust not in ("lpft", "wise"):
-        raise SystemExit("satB needs --sat-robust lpft|wise (DINOv3-sat's id_val-selected robust variant from satA)")
+    if sat and not a.data:
+        raise SystemExit(f"satellite stages ({', '.join(sat)}) need --data <owner/slug> holding the compact fMoW data "
+                         "(building it would eat the session)")
     if "satC" in a.stages and not a.africa_backbone:
         raise SystemExit("satC needs --africa-backbone <key> (the best OOD-test backbone of satA/satB)")
+    if ("satB" in a.stages or "satC" in a.stages) and a.sat_robust not in ("lpft", "wise"):
+        raise SystemExit("satB/satC need --sat-robust lpft|wise (DINOv3-sat's id_val-selected robust variant from "
+                         "satA; satC carries satB's unfinished jobs over)")
     max_hours = a.max_hours if a.max_hours is not None else (SAT_MAX_HOURS if sat else 11)
     p = dict(STAGES=list(a.stages), BACKBONE=a.backbone, TRAIN_SUBSET=subset, MAX_HOURS=max_hours,
              RESUME_FROM=a.resume_from, EXTRA=a.extra)
@@ -382,8 +389,8 @@ def cmd_launch(a):
     if a.data:   # the compact data (e.g. the output of the version that built it), mounted read-only
         dds, dks = sources(a.data)
         ds, ks = ds + [x for x in dds if x not in ds], ks + [x for x in dks if x not in ks]
-    meta = kernel_metadata(slug, f"{slug}.ipynb", "notebook", gpu=True, dataset_sources=[CODE_DATASET, *ds],
-                           kernel_sources=ks)
+    meta = kernel_metadata(slug, f"{slug}.ipynb", "notebook", gpu=True,
+                           dataset_sources=[a.code_dataset, *[x for x in ds if x != a.code_dataset]], kernel_sources=ks)
     folder = write_kernel(slug, {f"{slug}.ipynb": json.dumps(nb, indent=1) + "\n"}, meta)
     print("parameters:")
     for k, v in params.items():
@@ -439,6 +446,8 @@ def dataset_version(ref):
 
 
 def cmd_push_code(a):
+    global CODE_DATASET
+    CODE_DATASET = a.code_dataset
     dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--untracked-files=no"],
                            capture_output=True, text=True).stdout.strip()
     if dirty:
@@ -486,6 +495,7 @@ def main(argv=None):
 
     p = sp.add_parser("push-code", help="publish git HEAD as a new version of the code dataset")
     p.add_argument("--timeout", type=float, default=20, help="minutes to wait for the new version")
+    p.add_argument("--code-dataset", default=CODE_DATASET, help="owner/slug of an existing code dataset you can write")
     p.set_defaults(fn=cmd_push_code)
 
     p = sp.add_parser("fetch", help="copy a notebook's output (minus checkpoints/data) to kaggle_runs/<name>")
@@ -501,13 +511,16 @@ def main(argv=None):
                    "COMPLETE) or a dataset, attached and resumed")
     p.add_argument("--allow-incomplete-resume", action="store_true", help="resume from a kernel that is not COMPLETE")
     p.add_argument("--data", help="owner/slug holding the compact data (e.g. the kernel that built it), attached "
-                   "read-only; without it (and without data in --resume-from) the notebook builds the data")
+                   "read-only (required for satellite stages); without it (and without data in --resume-from) the "
+                   "notebook builds the data")
+    p.add_argument("--code-dataset", default=CODE_DATASET,
+                   help=f"owner/slug of the code dataset to attach (default {CODE_DATASET}; a teammate passes his own)")
     p.add_argument("--sat-robust", choices=["lpft", "wise"],
-                   help="satB: DINOv3-sat's id_val-selected robust variant, run for seeds 1-2 next to FT")
-    p.add_argument("--africa-backbone", choices=["dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b",
-                                                 "prithvi_eo2_300m", "clip_vitl14", "skyclip_vitl14"],
+                   help="satB/satC: DINOv3-sat's id_val-selected robust variant, run for seeds 1-2 next to FT")
+    p.add_argument("--africa-backbone", choices=list(SAT_KEYS),
                    help="satC: backbone of the Africa region x class reweighted FT")
-    p.add_argument("--clip-full", nargs="+", help="satB: CLIP keys that get FT/ft_zs/LP-FT/WiSE (default clip_vitl14)")
+    p.add_argument("--clip-full", nargs="+", help="satB/satC: CLIP keys that ALSO get FT/ft_zs/LP-FT/WiSE/wise_zs "
+                   "(clip_vitl14 always does), e.g. remoteclip_vitl14")
     p.add_argument("--backbone", default="dinov2_vitb14", choices=["dinov2_vitb14", "clip_vitb16"])
     p.add_argument("--train-subset", default="40000", help="N, or none for full train")
     p.add_argument("--best-lr", help="seeds stage (and --wise-seeds): e.g. ft=3e-5,lpft=1e-5")

@@ -63,8 +63,9 @@ New backbone keys: `dinov3_vitl16_web`, `dinov3_vitl16_sat`, `satlas_swinv2b`, `
 `requirements.txt`, `requirements-cloud.txt`.
 
 Facts to use (verified):
-- DINOv3: timm `vit_large_patch16_dinov3.lvd1689m` / `.sat493m`, ungated. Feature = CLS token after final norm
-  (`global_pool='token'`, `num_classes=0`), `img_size=224`. sat mean (0.430,0.411,0.296) std (0.213,0.156,0.143);
+- DINOv3: timm `vit_large_patch16_dinov3.lvd1689m` / `.sat493m`, ungated. Feature = mean of the patch tokens after
+  the final norm, CLS + 4 registers excluded (`global_pool='avg'`, `use_fc_norm=False`, `num_classes=0`; changed
+  from the CLS token on id_val, see `rft/models.py`), `img_size=224`. sat mean (0.430,0.411,0.296) std (0.213,0.156,0.143);
   web uses timm's config (ImageNet stats). Read both from timm's pretrained cfg, assert sat matches.
 - CLIP-L/14: timm `vit_large_patch14_clip_224.openai` keeps the projection head (768-d output) — same pattern as
   `clip_vitb16`. Text tower for zero-shot: open_clip `ViT-L-14` `pretrained='openai'`.
