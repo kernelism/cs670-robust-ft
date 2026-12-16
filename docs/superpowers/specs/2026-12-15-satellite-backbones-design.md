@@ -58,7 +58,12 @@ Parthav's CLIP recipe, so every new number is comparable with every other new nu
 - AdamW, lr 3e-5, wd 0.1, 300 warmup steps then cosine, effective batch 128, 5 epochs, grad clip 1.0, AMP
   (bf16 if supported, else fp16), keep the last epoch.
 - Train aug: RandomResizedCrop(input size, scale 0.5–1) + horizontal flip. Eval: resize + center crop.
-- Features are L2-normalised before the head (`feat_norm=True`) for every backbone.
+- Features are L2-normalised before the head (`feat_norm=True`) for every backbone, except in random-head FT.
+- Random-head FT (`--method ft`, incl. the Africa `_rwrc` run) uses no feature normalisation (`ft_feat_norm: false`;
+  standard ERM as in WILDS, LP-FT and our DINOv2 runs). With it, at lr 3e-5 a random head on unit-norm features can
+  barely grow its logits: satA's DINOv3 FT loss started at 4.127 = ln 62 and was still ~3.3 at epoch 3 of 5, ending
+  ~7 points below LP-FT on id_val. LP, LP-FT, WiSE and `ft_zs` keep `feat_norm` (their heads start at a fitted
+  scale). The fixed runs are named `..._nfn` so they never collide with the broken satA runs (decided 2026-12-16).
 - LP: L-BFGS multinomial logistic regression on L2-normalised frozen features of the full train split,
   300 iters, zero init, wd in {0, 1e-7, 1e-6, 1e-5, 1e-4} chosen on id_val. This head is the LP-FT init and WiSE θ0.
 - WiSE α grid {0, 0.2, 0.4, 0.5, 0.6, 0.8, 1}; α chosen on id_val (headline), OOD-val α reported separately.

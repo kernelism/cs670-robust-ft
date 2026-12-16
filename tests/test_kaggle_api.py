@@ -303,8 +303,19 @@ def test_satB_dry_run_commands(monkeypatch, robust):
     assert not _by(cmds, "best.pt")
     # satA's jobs carried over after satB's own (skipped at run time when already done)
     _check_full_family(cmds, SAT_A)
+    # order: fixed DINOv3 FT seed 0 first, CLIP-L ft_zs before satA's carry-over, CLIP-L FT/LP-FT after Satlas FT
+    sweeps = _by(cmds, "rft.sweep")
+    assert [c.split("rft.sweep ")[1].split(" --index")[0] for c in sweeps[:2]] == [
+        "configs/dinov3_vitl16_web.yaml --method ft --seeds 0", "configs/dinov3_vitl16_sat.yaml --method ft --seeds 0"]
     first_sat_a = cmds.index(_by(cmds, "rft.features --backbone dinov3_vitl16_sat ")[0])
-    assert all(cmds.index(c) < first_sat_a for c in _by(cmds, "rft.sweep configs/clip_vitl14.yaml"))
+    assert cmds.index(_by(cmds, "rft.sweep configs/clip_vitl14.yaml --method ft_zs ")[0]) < first_sat_a
+    satlas_ft = cmds.index(_by(cmds, "rft.sweep configs/satlas_swinv2b.yaml --method ft --seeds 0 ")[0])
+    assert satlas_ft > first_sat_a
+    for m in ("ft", "lpft"):
+        assert cmds.index(_by(cmds, f"rft.sweep configs/clip_vitl14.yaml --method {m} ")[0]) > satlas_ft
+    assert max(cmds.index(c) for c in _by(cmds, "rft.sweep configs/dinov3_vitl16_sat.yaml --method", "--seeds 1 ")) > \
+        max(cmds.index(c) for c in _by(cmds, "rft.sweep configs/clip_vitl14.yaml"))   # DINOv3-sat seeds 1-2 last
+    assert not _by(cmds, "--feat_norm")
 
 
 def test_satB_clip_full_adds_keys_and_keeps_clip_l(monkeypatch):
@@ -320,7 +331,9 @@ def test_satC_dry_run_is_the_reweighted_ft_then_the_carried_over_jobs(monkeypatc
         "python -m rft.sweep configs/satlas_swinv2b.yaml --method ft ")
     assert " -- " in ft[0] and "--loss_weights region_class" in ft[0].split(" -- ")[1]
     assert len(_by(cmds, "region_class")) == 1
-    assert _by(cmds, "rft.wilds_eval", "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0_rwrc")
+    assert _by(cmds, "rft.wilds_eval", "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0_nfn_rwrc")
+    assert _by(cmds, "rft.wilds_eval", "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0_nfn")
+    assert not _by(cmds, "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0 ")
     assert _by(cmds, "configs/dinov3_vitl16_sat.yaml --method lpft --seeds 2 ")   # satB carry-over
     _check_full_family(cmds, SAT_A)                                                # satA carry-over
 

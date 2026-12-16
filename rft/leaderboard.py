@@ -35,7 +35,8 @@ BACKBONE_LABELS = {
     "remoteclip_vitl14": "RemoteCLIP ViT-L/14",
     "dinov2_vitb14": "DINOv2 ViT-B/14", "clip_vitb16": "CLIP ViT-B/16",
 }
-METHOD_LABELS = {"zeroshot": "Zero-shot", "lp": "LP", "ft": "FT", "ft_zs": "FT (zero-shot head)", "lpft": "LP-FT",
+METHOD_LABELS = {"zeroshot": "Zero-shot", "lp": "LP", "ft": "FT", "ft_rwrc": "FT (region-class reweighted)",
+                 "ft_zs": "FT (zero-shot head)", "lpft": "LP-FT",
                  "wise": "WiSE-FT (LP start)", "wise_zs": "WiSE-FT (zero-shot start)"}
 COLUMNS = ["rank", "entry", "model", "backbone", "method", "worst_region", "worst_region_std", "ood_avg",
            "ood_avg_std", "n_seeds", "extra_data", "source", "recipe"]

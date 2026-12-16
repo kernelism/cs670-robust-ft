@@ -178,3 +178,37 @@ def test_report_refuses_runs_evaluated_on_a_subset(outputs, contract, tmp_path):
                 np.eye(4, dtype=np.float32)[m.y.to_numpy()])
     with pytest.raises(ValueError, match="test"):
         _cli(outputs, contract, tmp_path)
+
+
+def test_report_refuses_a_feat_norm_random_head_ft_on_a_new_backbone(outputs, contract, tmp_path):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    bad = "ft_dinov3_vitl16_web_lr3e-05_s0"   # the Session A bug: random head on L2-normalised features
+    _fake_run(outputs, bad, meta, _ev(0.5, 0.5), dict(method="ft", backbone="dinov3_vitl16_web", lr=3e-5, seed=0,
+                                                       feat_norm=True))
+    with pytest.raises(SystemExit, match=bad):
+        _cli(outputs, contract, tmp_path)
+    # the fixed run (feat_norm false), feat_norm-on LP-FT / ft_zs, and old backbones with feat_norm are all fine
+    import shutil
+    shutil.rmtree(outputs / bad)
+    _fake_run(outputs, bad + "_nfn", meta, _ev(0.5, 0.5), dict(method="ft", backbone="dinov3_vitl16_web", lr=3e-5,
+                                                                seed=0, feat_norm=False))
+    _fake_run(outputs, "ft_zs_clip_vitl14_lr3e-05_s0", meta, _ev(0.5, 0.5),
+              dict(method="ft_zs", backbone="clip_vitl14", lr=3e-5, seed=0, feat_norm=True, init_head_hash="z"))
+    _fake_run(outputs, "ft_clip_vitb16_lr3e-05_s0", meta, _ev(0.5, 0.5),
+              dict(method="ft", backbone="clip_vitb16", lr=3e-5, seed=0, feat_norm=True))
+    _cli(outputs, contract, tmp_path)
+
+
+def test_the_africa_reweighted_ft_is_its_own_row_not_averaged_into_ft(outputs, contract, tmp_path):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    bb = "dinov3_vitl16_sat"
+    _fake_run(outputs, f"ft_{bb}_lr3e-05_s0_nfn_rwrc", meta, _ev(0.25, 0.25),
+              dict(method="ft", backbone=bb, lr=3e-5, seed=0, feat_norm=False, loss_weights="region_class"))
+    rep = _cli(outputs, contract, tmp_path)
+    sel = pd.read_csv(rep / "selected_wilds.csv")
+    sel = sel[sel.backbone == bb].set_index("method")
+    assert sel.loc["ft", "n_seeds"] == 2 and "_rwrc" not in sel.loc["ft", "chosen_runs"]
+    assert sel.loc["ft_rwrc", "chosen_runs"] == f"ft_{bb}_lr3e-05_s0_nfn_rwrc"
+    sc = pd.read_csv(rep / "main_scatter.csv").set_index("backbone")
+    assert sc.loc[bb, "gain_ood_avg"] == pytest.approx(25.0)   # FT point unchanged by the reweighted run
+    assert "FT (region-class reweighted) (ours)" in set(pd.read_csv(rep / "leaderboard.csv").entry)

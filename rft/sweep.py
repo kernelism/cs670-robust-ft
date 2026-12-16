@@ -25,13 +25,15 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .finetune import default_run_name
+from .finetune import default_run_name, resolve_feat_norm
 from .utils import load_yaml
 
 
-def expand(config_path, method, seeds=(0,), lrs=None, train_subset=None, out_dir="outputs", loss_weights=None):
-    """loss_weights: the finetune --loss_weights passed after `--` (overrides the config's), so the run name
-    matches the one finetune would derive (_rwrc for region_class)."""
+def expand(config_path, method, seeds=(0,), lrs=None, train_subset=None, out_dir="outputs", loss_weights=None,
+           feat_norm=None):
+    """loss_weights / feat_norm: the finetune --loss_weights / --[no-]feat_norm passed after `--` (override the
+    config's), so the run name matches the one finetune would derive (_rwrc for region_class; _nfn for a random-head
+    FT whose effective feat_norm is off while the config's is on, see finetune.resolve_feat_norm)."""
     cfg = load_yaml(config_path)
     grid = cfg["grids"][method]
     lrs = lrs or grid["lr"]
@@ -41,7 +43,9 @@ def expand(config_path, method, seeds=(0,), lrs=None, train_subset=None, out_dir
         for seed in seeds:
             run_cfg = dict(method=method, backbone=cfg["backbone"], lr=float(lr), seed=int(seed),
                            train_subset=train_subset, lora_rank=cfg.get("lora_rank"),
-                           loss_weights=loss_weights or cfg.get("loss_weights"))
+                           loss_weights=loss_weights or cfg.get("loss_weights"),
+                           feat_norm=resolve_feat_norm(method, cfg, feat_norm),
+                           config_feat_norm=bool(cfg.get("feat_norm", False)))
             run = default_run_name(run_cfg)
             argv = ["--config", str(config_path), "--method", method, "--lr", f"{float(lr):g}",
                     "--seed", str(seed), "--run", run]
@@ -144,7 +148,10 @@ def main(argv=None):
     deadline = min(deadlines) if deadlines else None
     out_dir = extra[extra.index("--out_dir") + 1] if "--out_dir" in extra else "outputs"
     loss_weights = extra[extra.index("--loss_weights") + 1] if "--loss_weights" in extra else None
-    jobs = expand(a.config, a.method, a.seeds, a.lr, a.train_subset, out_dir=out_dir, loss_weights=loss_weights)
+    fn = [f for f in extra if f in ("--feat_norm", "--no-feat_norm")]
+    feat_norm = (fn[-1] == "--feat_norm") if fn else None   # argparse: the last one wins
+    jobs = expand(a.config, a.method, a.seeds, a.lr, a.train_subset, out_dir=out_dir, loss_weights=loss_weights,
+                  feat_norm=feat_norm)
     if a.list:
         for i, j in enumerate(jobs):
             print(i, "python -m rft.finetune " + " ".join(j["argv"] + extra))

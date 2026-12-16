@@ -178,11 +178,17 @@ python scripts/kaggle_api.py launch --name cs670-satp --stages satP --data <mate
   estimated 5-epoch FT GPU-hours -> `outputs/session0.json`. Then set `batch_size` / `grad_checkpointing` in
   `configs/<key>.yaml` (the one place for the micro-batch) and `push-code`.
 - `satA`: DINOv3-sat, DINOv3-web, Satlas: features -> LP (L-BFGS, `--config`) -> FT, LP-FT -> WiSE (LP head,
-  LP-FT `final.pt`). `satP`: the same for Prithvi. `satB`, in priority order: CLIP-L, SkyCLIP, RemoteCLIP
-  zero-shot head -> zero-shot eval, features -> LP; CLIP-L FT (ERM anchor) and `ft_zs`; DINOv3-sat seeds 1-2 FT,
-  then their `--sat-robust` variant; CLIP-L LP-FT, WiSE, `wise_zs`; the same family for every `--clip-full` key
-  (adds to `clip_vitl14`, which always gets it); then satA's jobs. `satC`: FT with `--loss_weights region_class`
-  (`..._rwrc`), then satB's and satA's jobs. Carried-over jobs that are done are skipped.
+  LP-FT `final.pt`). `satP`: the same for Prithvi. `satB`, in priority order: (a) fixed FT (`..._nfn`, below)
+  seed 0 of DINOv3-web and DINOv3-sat; (b) CLIP-L zero-shot head -> zero-shot eval, features -> LP, `ft_zs` (the
+  leaderboard ERM anchor); (c) satA's other jobs (DINOv3-web WiSE, Satlas LP-FT/WiSE); (d) Satlas fixed FT;
+  (e) SkyCLIP, RemoteCLIP zero-shot + features -> LP; (f) CLIP-L FT, LP-FT, WiSE, `wise_zs`, then the same family
+  for every `--clip-full` key; (g) last: DINOv3-sat seeds 1-2 FT, then their `--sat-robust` variant. `satC`: FT
+  with `--loss_weights region_class` (`..._nfn_rwrc`), then satB's jobs. Carried-over jobs that are done are skipped.
+- Random-head FT (`--method ft`) on the new backbones runs without feature normalisation (`ft_feat_norm: false`
+  in their configs): with `feat_norm` at lr 3e-5 the loss stayed near ln 62 (satA's DINOv3 FT: 4.13 at the start,
+  ~3.3 at epoch 3 of 5). LP, LP-FT, WiSE and `ft_zs` keep `feat_norm` (their heads start fitted). Those runs are
+  named `..._nfn` (e.g. `ft_dinov3_vitl16_sat_lr3e-05_s0_nfn`), so satA's broken FT runs are never adopted as done;
+  their handed-off checkpoints are dropped and `rft.satellite_report` refuses to report them.
   Every finished run gets `python -m rft.wilds_eval` (`wilds_eval.json` in its output dir).
 - Jobs run in priority order, one per GPU, under one deadline (`MAX_HOURS` 11.5 by default): finetune and WiSE stop
   cleanly before overrunning it (the last epoch leaves time for the final 4-split eval); a fresh finetune does not

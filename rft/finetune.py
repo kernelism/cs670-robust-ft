@@ -15,8 +15,13 @@ outputs/<run>/preds_<split>.parquet.
 
 Recipe switches (config keys / flags; the defaults are the old DINOv2/CLIP-B recipe):
   aug: flip|rrc          train aug (rft.data.build_transform); input size and norm come from backbone_spec
-  feat_norm: bool        L2-normalise features before the head (ft, lpft and ft_zs alike); an --init_head
-                         must then have been fit with feat_norm (refused otherwise)
+  feat_norm: bool        L2-normalise features before the head; an --init_head must then have been fit with
+                         feat_norm (refused otherwise)
+  ft_feat_norm: bool     feat_norm for a random-head FT (--method ft) instead; lpft / ft_zs keep feat_norm. The new
+                         backbones' configs set feat_norm: true, ft_feat_norm: false (at lr 3e-5 a random head on
+                         unit-norm features barely moves: DINOv3 FT loss stayed near ln 62). An explicit
+                         --feat_norm / --no-feat_norm wins over both (resolve_feat_norm). A run whose feat_norm was
+                         turned off this way (config feat_norm on, ft, effective off) is named ..._nfn
   keep: best|last        best: id_val-best epoch (best.pt); last: the final epoch (final.pt; no best.pt written)
   loss_weights: none|region_class
                          per-example CE weight = inverse train frequency of its (region, class) cell, scaled to
@@ -56,6 +61,7 @@ DEFAULTS = dict(
     init_head=None,
     aug="flip",             # flip (old recipe) | rrc (RandomResizedCrop scale 0.5-1 + flip, matched recipe)
     feat_norm=False,        # L2-normalise features before the head
+    ft_feat_norm=None,      # feat_norm for --method ft (random head); None -> feat_norm
     keep="best",            # best (id_val-selected epoch) | last (final epoch)
     loss_weights="none",    # none | region_class
     grad_checkpointing=False,
@@ -169,12 +175,31 @@ def setup_model(cfg: dict):
     return model
 
 
+def resolve_feat_norm(method: str, cfg: dict, cli=None) -> bool:
+    """Effective feat_norm of a finetune run: an explicit CLI value wins; a random-head FT uses the config's
+    ft_feat_norm when it is set; otherwise the config's feat_norm."""
+    if cli is not None:
+        return bool(cli)
+    if method == "ft" and cfg.get("ft_feat_norm") is not None:
+        return bool(cfg["ft_feat_norm"])
+    return bool(cfg.get("feat_norm", False))
+
+
+def nfn_suffix(method: str, config_feat_norm, feat_norm) -> str:
+    """'_nfn' for a random-head FT run without feat_norm while its config turns feat_norm on (the new backbones),
+    so it never shares a name with the feat_norm-on FT runs of the first satellite session."""
+    return "_nfn" if method == "ft" and bool(config_feat_norm) and not bool(feat_norm) else ""
+
+
 def default_run_name(cfg):
+    """cfg: method, backbone, lr, seed[, train_subset, lora_rank, loss_weights, feat_norm (effective),
+    config_feat_norm (the config's feat_norm)]. Suffix order: _n<subset> _lora<r> _nfn _rwrc."""
     name = f"{cfg['method']}_{cfg['backbone']}_lr{cfg['lr']:g}_s{cfg['seed']}"
     if cfg.get("train_subset"):
         name += f"_n{cfg['train_subset']}"
     if cfg.get("lora_rank"):
         name += f"_lora{cfg['lora_rank']}"
+    name += nfn_suffix(cfg["method"], cfg.get("config_feat_norm"), cfg.get("feat_norm"))
     if cfg.get("loss_weights") == "region_class":
         name += "_rwrc"
     return name
@@ -480,8 +505,12 @@ def resolve_cfg(argv=None) -> dict:
     for k, allowed in (("aug", AUGS), ("keep", KEEPS), ("loss_weights", LOSS_WEIGHTS)):
         if cfg[k] not in allowed:
             raise SystemExit(f"{k}: {cfg[k]!r} is not one of {allowed}")
-    if not isinstance(cfg["feat_norm"], bool):
-        raise SystemExit(f"feat_norm must be true or false, got {cfg['feat_norm']!r}")
+    for k in ("feat_norm", "ft_feat_norm"):
+        v = y.get(k, DEFAULTS[k])
+        if not isinstance(v, bool) and not (k == "ft_feat_norm" and v is None):
+            raise SystemExit(f"{k} must be true or false, got {v!r}")
+    cfg["config_feat_norm"] = y.get("feat_norm", DEFAULTS["feat_norm"])   # names the run (default_run_name: _nfn)
+    cfg["feat_norm"] = resolve_feat_norm(cfg["method"], dict(cfg, feat_norm=cfg["config_feat_norm"]), a.feat_norm)
     if cfg["feat_norm"] and cfg.get("init_head"):
         head = torch.load(cfg["init_head"], map_location="cpu", weights_only=False)
         if not head.get("feat_norm", False):

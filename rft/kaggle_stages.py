@@ -11,12 +11,18 @@ a dry run (`scripts/kaggle_api.py launch --dry-run`, tests) records every comman
             checkpointing on OOM), AMP, img/s train + eval, peak memory, kNN-1 + zero-shot sanity, weight sha256
             -> outputs/session0.json.
   satA      DINOv3-sat, DINOv3-web, Satlas: features -> LP -> FT, LP-FT -> WiSE (LP head + LP-FT final.pt).
-  satB      in priority order: CLIP keys (clip_vitl14, skyclip_vitl14, remoteclip_vitl14) zero-shot head ->
-            zero-shot eval, features -> LP; CLIP-L FT (random head, the ERM anchor) and ft_zs; DINOv3-sat seeds 1-2
-            FT, then their robust variant SAT_ROBUST (lpft | wise); CLIP-L LP-FT, WiSE (LP start), wise_zs
-            (zero-shot start); the same full family for every extra CLIP_FULL key; then satA's jobs (carry-over).
-  satC      Africa fix: FT with --loss_weights region_class (run name ..._rwrc) on AFRICA_BACKBONE, then satB's
-            jobs and satA's (carry-over, so both GPUs stay busy; needs SAT_ROBUST too).
+  satB      in priority order: (a) fixed FT (..._nfn, below) seed 0 of DINOv3-web and DINOv3-sat; (b) CLIP-L
+            zero-shot head -> zero-shot eval, features -> LP, ft_zs (the leaderboard ERM anchor); (c) satA's other
+            jobs (carry-over: DINOv3-web WiSE, Satlas LP-FT/WiSE); (d) Satlas fixed FT; (e) SkyCLIP, RemoteCLIP
+            zero-shot + features -> LP; (f) CLIP-L FT (random head), LP-FT, WiSE (LP start), wise_zs (zero-shot
+            start), then the same family for every extra CLIP_FULL key; (g) last: DINOv3-sat seeds 1-2 FT, then
+            their robust variant SAT_ROBUST (lpft | wise).
+  satC      Africa fix: FT with --loss_weights region_class (run name ..._nfn_rwrc) on AFRICA_BACKBONE, then satB's
+            jobs (carry-over, so both GPUs stay busy; needs SAT_ROBUST too).
+Random-head FT (--method ft) runs without feature normalisation (configs: ft_feat_norm: false; LP, LP-FT, WiSE and
+ft_zs keep feat_norm): with it, at lr 3e-5 the loss stayed near ln 62 (satA's DINOv3 FT: 4.13 -> ~3.3 at epoch 3 of
+5). Those runs are named ..._nfn (finetune.default_run_name), so the broken satA runs (same name without _nfn) are
+never adopted as done; adopt_checkpoints drops their handed-off checkpoints (broken_ft_runs).
   satP      Prithvi (run by a teammate on his own Kaggle account): features -> LP -> FT, LP-FT -> WiSE.
 Carry-over jobs come last and are skipped as "already done" when their results exist (run.json / preds).
 Every finished run (LP, zero-shot, FT, each WiSE alpha) gets `python -m rft.wilds_eval`.
@@ -67,6 +73,7 @@ CLIP_KEYS = ("clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14")         # sat
 CLIP_ANCHOR = "clip_vitl14"            # always gets the full FT family (the ERM anchor vs the leaderboard)
 CLIP_FULL_DEFAULT = (CLIP_ANCHOR,)     # SkyCLIP's image tower is ~0.05% from CLIP-L's: no FT family by default
 HEADLINE_KEY, HEADLINE_SEEDS = "dinov3_vitl16_sat", (1, 2)
+FIXED_FT_FIRST = ("dinov3_vitl16_web", "dinov3_vitl16_sat")   # satB's first jobs: their ..._nfn FT, seed 0
 ROBUST = ("lpft", "wise")
 SESSION0_SPLIT = (("dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b"),
                   ("prithvi_eo2_300m", "clip_vitl14", "skyclip_vitl14"))
@@ -123,14 +130,24 @@ def load_cfg(key: str) -> dict:
     return load_yaml(p)
 
 
-def run_name(key: str, method: str, seed: int = 0, loss_weights: str | None = None) -> str:
-    """The run name rft.sweep / rft.finetune give this job (full train, the config's single lr)."""
-    from .finetune import default_run_name
+def run_name(key: str, method: str, seed: int = 0, loss_weights: str | None = None, feat_norm: bool | None = None) -> str:
+    """The run name rft.sweep / rft.finetune give this job (full train, the config's single lr). feat_norm: an explicit
+    override (None = the config's effective value; a random-head FT on a new backbone -> ..._nfn)."""
+    from .finetune import default_run_name, resolve_feat_norm
 
     cfg = load_cfg(key)
     return default_run_name(dict(method=method, backbone=key, lr=float(cfg["grids"][method]["lr"][0]), seed=int(seed),
                                  train_subset=None, lora_rank=cfg.get("lora_rank"),
-                                 loss_weights=loss_weights or cfg.get("loss_weights")))
+                                 loss_weights=loss_weights or cfg.get("loss_weights"),
+                                 feat_norm=resolve_feat_norm(method, cfg, feat_norm),
+                                 config_feat_norm=bool(cfg.get("feat_norm", False))))
+
+
+def broken_ft_runs(seeds=(0, 1, 2)) -> set[str]:
+    """Random-head FT runs of the satellite backbones trained WITH feat_norm (satA, before ft_feat_norm): the loss
+    stayed near ln 62, so they are never scheduled, resumed or handed off (their fixed runs are named ..._nfn)."""
+    return {run_name(k, "ft", s, lw, feat_norm=True) for k in SAT_KEYS for s in seeds for lw in (None, "region_class")
+            if run_name(k, "ft", s, lw) != run_name(k, "ft", s, lw, feat_norm=True)}
 
 
 def eval_ckpt_name(key: str) -> str:
@@ -287,17 +304,17 @@ def _ft_lpft_wise(ctx: Ctx, key: str, seed: int = 0, lp_dep: bool = True, ft: bo
     return jobs
 
 
-def _clip_anchor_ft(ctx: Ctx, key: str) -> list[Job]:
-    """FT from a random head (the ERM anchor) and ft_zs (from the zero-shot head)."""
-    return [*with_eval(ctx, ft_job(ctx, key, "ft")),
-            *with_eval(ctx, ft_job(ctx, key, "ft_zs", deps=(f"zshead_{key}",)))]
+def _ft_zs(ctx: Ctx, key: str) -> list[Job]:
+    """FT from the zero-shot head (the original WiSE-FT setting; the leaderboard ERM anchor)."""
+    return with_eval(ctx, ft_job(ctx, key, "ft_zs", deps=(f"zshead_{key}",)))
 
 
 def _clip_lpft_wise(ctx: Ctx, key: str) -> list[Job]:
-    """LP-FT + WiSE (LP head start) and wise_zs (zero-shot head start, theta1 = ft_zs)."""
+    """FT from a random head (..._nfn), LP-FT + WiSE (LP head start) and wise_zs (zero-shot head start, theta1 =
+    ft_zs)."""
     ft_zs = run_name(key, "ft_zs")
     w = wise_job(ctx, key, ft_zs, zs_head_path(ctx, key), deps=(ft_zs, f"zshead_{key}"))
-    return [*_ft_lpft_wise(ctx, key, ft=False), *with_eval(ctx, w, wise_alpha_dirs(ctx, key, w.name))]
+    return [*_ft_lpft_wise(ctx, key), *with_eval(ctx, w, wise_alpha_dirs(ctx, key, w.name))]
 
 
 def _carry_over(jobs: list[Job], later: list[Job]) -> list[Job]:
@@ -329,18 +346,27 @@ def clip_keys(ctx: Ctx) -> tuple:
 
 
 def plan_satB(ctx: Ctx) -> list[Job]:
+    """Priority order (satA's FT runs were trained with feat_norm: their fixed ..._nfn runs come first)."""
+    sat_a = plan_satA(ctx)
+    a_ft = {run_name(k, "ft") for k in SATA_FULL}
+    a_ft |= {f"wilds_eval_{n}" for n in a_ft}
     jobs = []
-    for key in clip_keys(ctx):                     # cheap first: zero-shot head + eval, features, LP
-        jobs += _clip_cheap(ctx, key)
-    jobs += _clip_anchor_ft(ctx, CLIP_ANCHOR)      # CLIP-L ERM anchor (vs the leaderboard) + ft_zs
-    for seed in HEADLINE_SEEDS:                    # headline: DINOv3-sat FT seeds 1-2 ...
+    for key in FIXED_FT_FIRST:                     # a. fixed FT seed 0 of both DINOv3s
+        jobs += with_eval(ctx, ft_job(ctx, key, "ft"))
+    jobs += _clip_cheap(ctx, CLIP_ANCHOR) + _ft_zs(ctx, CLIP_ANCHOR)   # b. CLIP-L cheap + ft_zs (ERM anchor)
+    jobs += [j for j in sat_a if j.name not in a_ft]   # c. satA carry-over (DINOv3-web WiSE, Satlas LP-FT/WiSE)
+    jobs += with_eval(ctx, ft_job(ctx, "satlas_swinv2b", "ft"))       # d. Satlas fixed FT
+    for key in clip_keys(ctx):                     # e. SkyCLIP, RemoteCLIP (+ extra keys): zero-shot, features, LP
+        if key != CLIP_ANCHOR:
+            jobs += _clip_cheap(ctx, key)
+    jobs += _clip_lpft_wise(ctx, CLIP_ANCHOR)      # f. CLIP-L random-head FT, LP-FT, WiSE, wise_zs
+    for key in clip_full_keys(ctx)[1:]:            # --clip-full extras
+        jobs += _ft_zs(ctx, key) + _clip_lpft_wise(ctx, key)
+    for seed in HEADLINE_SEEDS:                    # g. last: DINOv3-sat FT seeds 1-2 ...
         jobs += _ft_lpft_wise(ctx, HEADLINE_KEY, seed, lp_dep=False, lpft=False)
     for seed in HEADLINE_SEEDS:                    # ... then its id_val-selected robust variant
         jobs += _ft_lpft_wise(ctx, HEADLINE_KEY, seed, lp_dep=False, ft=False, wise=ctx.robust == "wise")
-    jobs += _clip_lpft_wise(ctx, CLIP_ANCHOR)
-    for key in clip_full_keys(ctx)[1:]:            # --clip-full extras
-        jobs += _clip_anchor_ft(ctx, key) + _clip_lpft_wise(ctx, key)
-    return _carry_over(jobs, plan_satA(ctx))
+    return _carry_over(jobs, sat_a)
 
 
 def plan_satC(ctx: Ctx) -> list[Job]:
@@ -613,6 +639,11 @@ def adopt_checkpoints(ctx: Ctx) -> list[str]:
     src_root, moved = Path(ctx.work) / "checkpoints", []
     if not src_root.is_dir() or src_root.resolve() == Path(ctx.ckpt).resolve():
         return moved
+    broken = broken_ft_runs()
+    for d in sorted(p for p in src_root.iterdir() if p.is_dir() and p.name in broken):
+        shutil.rmtree(d)   # never resumed (the fixed run is ..._nfn) and never handed off again
+        print(f"dropped handed-off checkpoint {d.name}: random-head FT trained with feat_norm (fixed run: "
+              f"{d.name.replace('_rwrc', '')}_nfn{'_rwrc' if d.name.endswith('_rwrc') else ''})", flush=True)
     for d in sorted(p for p in src_root.iterdir() if p.is_dir() and any(k in p.name for k in SAT_KEYS)):
         for f in sorted(d.iterdir()):
             dst = Path(ctx.ckpt) / d.name / f.name

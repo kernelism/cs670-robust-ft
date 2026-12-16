@@ -40,6 +40,9 @@ SUR, POW = "single-unit_residential", "place_of_worship"
 REMOTE_SENSING = frozenset({"dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m", "skyclip_vitl14",
                             "remoteclip_vitl14"})
 WEB = frozenset({"dinov3_vitl16_web", "clip_vitl14", "dinov2_vitb14", "clip_vitb16"})
+# Matched-recipe backbones: their random-head FT must run without feat_norm (configs: ft_feat_norm: false)
+MATCHED_RECIPE = frozenset({"dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_swinv2b", "prithvi_eo2_300m",
+                            "clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14"})
 # Categorical slots 1 and 2 of the validated palette (same as rft.cross_backbone); grey for unknown keys.
 FAMILY_COLOR = {"web": "#257de0", "remote sensing": "#f47230", "other": "#8a8a8a"}
 DRIFT_TABLES = ("per_region", "per_year", "per_class_drop", "class_region", "worst_region_classes",
@@ -60,7 +63,23 @@ def discover(outputs_dirs, include_incomplete=False) -> pd.DataFrame:
     dup = runs.run[runs.run.duplicated()]
     if len(dup):
         raise SystemExit(f"run names repeat across --outputs: {sorted(set(dup))}")
+    info = [_run_json(d) for d in runs.dir]
+    bad = [r for r, i in zip(runs.itertuples(), info) if r.method == "ft" and r.backbone in MATCHED_RECIPE
+           and bool(i.get("feat_norm", False))]
+    if bad:
+        raise SystemExit("refusing to report random-head FT runs of matched-recipe backbones trained with feat_norm=true "
+                         "(loss stuck near ln 62 at lr 3e-5; the fixed runs are named ..._nfn): "
+                         + ", ".join(r.run for r in bad) + ". Remove them from --outputs, e.g. rm -r "
+                         + " ".join(r.dir for r in bad))
+    # the Africa fix (--loss_weights region_class) is its own method, never averaged into plain FT
+    rw = [i.get("loss_weights", "none") == "region_class" for i in info]
+    runs.loc[rw, "method"] = runs.loc[rw, "method"] + "_rwrc"
     return runs
+
+
+def _run_json(d) -> dict:
+    p = Path(d) / "run.json"
+    return json.loads(p.read_text()) if p.exists() else {}
 
 
 def wilds_run_metrics(summary: pd.DataFrame, meta, cache: A.PredCache, tol: float = 1e-9) -> pd.DataFrame:

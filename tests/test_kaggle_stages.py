@@ -1,5 +1,6 @@
 """rft.kaggle_stages: scheduler semantics, resume/skip rules, WiSE theta1 checks and the checkpoint handoff."""
 import json
+import re
 import subprocess
 import threading
 import time
@@ -156,7 +157,7 @@ def test_wise_theta1_must_be_the_runs_evaluated_checkpoint(monkeypatch, tmp_path
 def test_handoff_keeps_last_pt_and_pending_wise_theta1_then_the_next_version_adopts_them(tmp_path):
     ctx = _ctx(tmp_path)
     ck = Path(ctx.ckpt)
-    for run, files in {"ft_dinov3_vitl16_sat_lr3e-05_s1": ["last.pt"],          # unfinished -> resume
+    for run, files in {"ft_dinov3_vitl16_sat_lr3e-05_s1_nfn": ["last.pt"],      # unfinished -> resume
                        "lpft_dinov3_vitl16_sat_lr3e-05_s1": ["final.pt"],       # its WiSE not done -> keep
                        "lpft_satlas_swinv2b_lr3e-05_s0": ["final.pt"],          # WiSE done -> drop
                        "ft_satlas_swinv2b_lr3e-05_s0": ["final.pt"]}.items():   # plain FT done -> drop
@@ -168,13 +169,13 @@ def test_handoff_keeps_last_pt_and_pending_wise_theta1_then_the_next_version_ado
     copied = ks.handoff([w1, w2], {w1.name: "deferred", w2.name: "done"}, ctx)
     work_ck = Path(ctx.work) / "checkpoints"
     assert sorted(str(Path(c).relative_to(work_ck)) for c in copied) == [
-        "ft_dinov3_vitl16_sat_lr3e-05_s1/last.pt", "lpft_dinov3_vitl16_sat_lr3e-05_s1/final.pt"]
+        "ft_dinov3_vitl16_sat_lr3e-05_s1_nfn/last.pt", "lpft_dinov3_vitl16_sat_lr3e-05_s1/final.pt"]
     # next version: RESUME_FROM copied them into /kaggle/working/checkpoints (+ an old-run dir that stays put)
     (work_ck / "ft_dinov2_vitb14_lr3e-05_s0").mkdir()
     (work_ck / "ft_dinov2_vitb14_lr3e-05_s0" / "best.pt").write_text("old")
     ctx2 = _ctx(tmp_path, ckpt=str(tmp_path / "scratch2" / "checkpoints"))
     moved = ks.adopt_checkpoints(ctx2)
-    assert len(moved) == 2 and (Path(ctx2.ckpt) / "ft_dinov3_vitl16_sat_lr3e-05_s1" / "last.pt").exists()
+    assert len(moved) == 2 and (Path(ctx2.ckpt) / "ft_dinov3_vitl16_sat_lr3e-05_s1_nfn" / "last.pt").exists()
     assert sorted(p.name for p in work_ck.iterdir()) == ["ft_dinov2_vitb14_lr3e-05_s0"]
 
 
@@ -299,27 +300,81 @@ def test_satA_satP_split_and_the_satB_priority_order(tmp_path):
     assert p == ["features_" + pr, "lp_" + pr, ks.run_name(pr, "ft"), ks.run_name(pr, "lpft"),
                  "wise_" + ks.run_name(pr, "lpft")]
     b = [j.name for j in ks.plan("satB", ctx) if j.gpu]
-    clip, dino = "clip_vitl14", "dinov3_vitl16_sat"
-    own = []
-    for k in ("clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14"):
-        own += [f"zshead_{k}", f"zeroshot_{k}", f"features_{k}", f"lp_{k}"]
-    own += [ks.run_name(clip, "ft"), ks.run_name(clip, "ft_zs"), ks.run_name(dino, "ft", 1), ks.run_name(dino, "ft", 2),
-            ks.run_name(dino, "lpft", 1), ks.run_name(dino, "lpft", 2), ks.run_name(clip, "lpft"),
-            "wise_" + ks.run_name(clip, "lpft"), "wise_" + ks.run_name(clip, "ft_zs")]
-    assert b[:len(own)] == own
-    sat_a_gpu = [j.name for j in ks.plan("satA", ctx) if j.gpu]
-    assert b[len(own):] == sat_a_gpu   # satA carry-over, lowest priority, nothing twice
-    # --clip-full adds keys; clip_vitl14 is always fully treated
+    clip, sat, web, satlas = "clip_vitl14", "dinov3_vitl16_sat", "dinov3_vitl16_web", "satlas_swinv2b"
+    a_ft = {ks.run_name(k, "ft") for k in ks.SATA_FULL}
+    expect = [
+        # a. the fixed (no feat_norm) FT, seed 0, of both DINOv3s
+        f"ft_{web}_lr3e-05_s0_nfn", f"ft_{sat}_lr3e-05_s0_nfn",
+        # b. CLIP-L: zero-shot head + eval, features, LP, ft_zs (the leaderboard ERM anchor)
+        f"zshead_{clip}", f"zeroshot_{clip}", f"features_{clip}", f"lp_{clip}", ks.run_name(clip, "ft_zs"),
+        # c. satA carry-over (features/LP done; DINOv3-web WiSE; Satlas LP-FT/WiSE), without satA's FT runs
+        *[n for n in (j.name for j in ks.plan("satA", ctx) if j.gpu) if n not in a_ft],
+        # d. Satlas fixed FT
+        f"ft_{satlas}_lr3e-05_s0_nfn",
+        # e. SkyCLIP, RemoteCLIP: zero-shot head + eval, features, LP
+        *[n for k in ("skyclip_vitl14", "remoteclip_vitl14") for n in (f"zshead_{k}", f"zeroshot_{k}", f"features_{k}",
+                                                                       f"lp_{k}")],
+        # f. CLIP-L random-head FT (fixed), LP-FT, WiSE (LP start), wise_zs
+        f"ft_{clip}_lr3e-05_s0_nfn", ks.run_name(clip, "lpft"), "wise_" + ks.run_name(clip, "lpft"),
+        "wise_" + ks.run_name(clip, "ft_zs"),
+        # g. DINOv3-sat seeds 1-2 (fixed FT, then the robust variant), last
+        f"ft_{sat}_lr3e-05_s1_nfn", f"ft_{sat}_lr3e-05_s2_nfn", ks.run_name(sat, "lpft", 1), ks.run_name(sat, "lpft", 2)]
+    assert b == expect
+    # every GPU job has its wilds_eval right after it in the full plan (FT included)
+    full = [j.name for j in ks.plan("satB", ctx)]
+    for n in (f"ft_{web}_lr3e-05_s0_nfn", f"ft_{sat}_lr3e-05_s0_nfn", f"ft_{satlas}_lr3e-05_s0_nfn"):
+        assert full[full.index(n) + 1] == f"wilds_eval_{n}"
+    # --clip-full adds keys after CLIP-L's family and before DINOv3-sat seeds 1-2; clip_vitl14 is always fully treated
     b2 = [j.name for j in ks.plan("satB", _ctx(tmp_path, robust="wise", clip_full=("remoteclip_vitl14",)))]
     for k in ("clip_vitl14", "remoteclip_vitl14"):
         for m in ("ft", "ft_zs", "lpft"):
             assert ks.run_name(k, m) in b2
     assert b2.index(ks.run_name("remoteclip_vitl14", "ft")) > b2.index("wise_" + ks.run_name(clip, "ft_zs"))
-    assert b2.index(ks.run_name("remoteclip_vitl14", "ft")) < b2.index("features_dinov3_vitl16_sat")
+    assert b2.index(ks.run_name("remoteclip_vitl14", "ft")) < b2.index(ks.run_name(sat, "ft", 1))
+    assert b2[-1] == f"wilds_eval_wise_{ks.run_name(sat, 'lpft', 2)}"   # robust=wise: seeds 1-2 WiSE last
     assert not any(n.startswith(("ft_skyclip", "lpft_skyclip")) for n in b2)
-    # satC: its reweighted FT first, then satB's jobs, then satA's leftovers
+    # satC: its reweighted fixed FT first, then satB's jobs (which include satA's leftovers)
     c = [j.name for j in ks.plan("satC", _ctx(tmp_path, robust="lpft", africa="satlas_swinv2b")) if j.gpu]
-    assert c == [ks.run_name("satlas_swinv2b", "ft", loss_weights="region_class")] + b
+    assert c == ["ft_satlas_swinv2b_lr3e-05_s0_nfn_rwrc"] + b
+    assert ks.run_name("satlas_swinv2b", "ft", loss_weights="region_class") == c[0]
+
+
+BROKEN_FT = re.compile(r"^(wilds_eval_)?ft_(%s)_lr[^_]+_s\d+(_rwrc)?$" % "|".join(ks.SAT_KEYS))
+
+
+@pytest.mark.parametrize("stage", ["satA", "satB", "satC", "satP"])
+@pytest.mark.parametrize("africa", ks.SAT_KEYS)
+def test_the_broken_feat_norm_ft_runs_are_never_scheduled(tmp_path, stage, africa):
+    ctx = _ctx(tmp_path, robust="wise", africa=africa, clip_full=("remoteclip_vitl14", "skyclip_vitl14"))
+    jobs = ks.plan(stage, ctx)
+    assert not [j.name for j in jobs if BROKEN_FT.match(j.name)]
+    ft = [j for j in jobs if j.name.startswith("ft_") and not j.name.startswith("ft_zs_")]
+    assert ft and all("_nfn" in j.name for j in ft)
+    assert not any("--feat_norm" in j.cmd for j in jobs)   # the effective value comes from the config
+
+
+def test_satC_preflight_looks_for_the_fixed_africa_base_ft(tmp_path, capsys):
+    ctx = _ctx(tmp_path, robust="lpft", africa="dinov3_vitl16_sat")
+    ks.preflight("satC", ctx)
+    assert "ft_dinov3_vitl16_sat_lr3e-05_s0_nfn " in capsys.readouterr().out
+    _done_run(ctx, "ft_dinov3_vitl16_sat_lr3e-05_s0_nfn")
+    ks.preflight("satC", ctx)
+    assert "no finished plain FT" not in capsys.readouterr().out
+
+
+def test_adopt_drops_the_broken_feat_norm_ft_checkpoints(tmp_path, capsys):
+    ctx = _ctx(tmp_path)
+    work_ck = Path(ctx.work) / "checkpoints"
+    for run in ("ft_satlas_swinv2b_lr3e-05_s0", "ft_satlas_swinv2b_lr3e-05_s0_nfn", "lpft_satlas_swinv2b_lr3e-05_s0",
+                "ft_dinov3_vitl16_web_lr3e-05_s0_rwrc"):
+        (work_ck / run).mkdir(parents=True)
+        (work_ck / run / "last.pt").write_text(run)
+    moved = ks.adopt_checkpoints(ctx)
+    assert sorted(Path(m).parent.name for m in moved) == ["ft_satlas_swinv2b_lr3e-05_s0_nfn",
+                                                          "lpft_satlas_swinv2b_lr3e-05_s0"]
+    assert not (Path(ctx.ckpt) / "ft_satlas_swinv2b_lr3e-05_s0").exists()
+    assert not (work_ck / "ft_satlas_swinv2b_lr3e-05_s0").exists()   # not handed off again either
+    assert "ft_satlas_swinv2b_lr3e-05_s0" in capsys.readouterr().out
 
 
 def test_clip_features_wait_for_the_zero_shot_head_download(tmp_path):

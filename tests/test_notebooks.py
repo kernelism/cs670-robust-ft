@@ -205,7 +205,7 @@ def test_satellite_stage_uses_scratch_and_the_commit_deadline(monkeypatch, tmp_p
     ft = [c for c in cmds if "rft.sweep" in c and "region_class" in c]
     assert len(ft) == 1 and "--ckpt_dir /scratch/checkpoints" in ft[0]
     assert _sweep_deadline(ft[0].split("CUDA_VISIBLE_DEVICES=0 ")[1]) == 1_000_000.0 + 10.5 * 3600
-    assert f"> {tmp_path}/logs/ft_dinov3_vitl16_web_lr3e-05_s0_rwrc.log 2>&1" in ft[0]
+    assert f"> {tmp_path}/logs/ft_dinov3_vitl16_web_lr3e-05_s0_nfn_rwrc.log 2>&1" in ft[0]
 
 
 def test_kaggle_setup_keeps_the_image_torch_and_caches_off_working():

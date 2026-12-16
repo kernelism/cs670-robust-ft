@@ -4,7 +4,7 @@
 # = Parthav's CLIP ViT-B/16 recipe (cs670-robust-finetuning-fmow, clip_fmow/clip_fmow.py + run_full.sh):
 #   AdamW lr 3e-5, wd 0.1, 300 warmup steps then cosine, effective batch 128, 5 epochs, grad clip 1.0,
 #   AMP (bf16 where native, else fp16 + GradScaler), last epoch kept, RandomResizedCrop(scale 0.5-1, bicubic)
-#   + hflip, features L2-normalised before the head. One lr (no sweep: equal budget across backbones), seed 0.
+#   + hflip, features L2-normalised before the head (not for a random head: ft_feat_norm). One lr (no sweep: equal budget across backbones), seed 0.
 # LP (python -m rft.linear_probe --config <this>): Parthav's L-BFGS probe on L2-normalised features, 300 iters,
 #   zero init, mean CE + wd*||W||^2, wd in {0, 1e-7, 1e-6, 1e-5, 1e-4} picked on id_val. It is the LP-FT init
 #   and the WiSE theta0 head. Input size and normalisation come from rft.models.backbone_spec.
@@ -19,6 +19,11 @@ grad_clip: 1.0
 warmup_steps: 300
 aug: rrc
 feat_norm: true
+ft_feat_norm: false         # random-head FT (--method ft, incl. the _rwrc Africa run) runs WITHOUT feat_norm
+                            # (standard ERM): at lr 3e-5 a random head on unit-norm features barely grows its
+                            # logits (Kaggle satA: DINOv3 FT loss 4.13 = ln 62 -> still ~3.3 at epoch 3 of 5).
+                            # LP, LP-FT, WiSE and ft_zs keep feat_norm (their heads start fitted). Such runs
+                            # are named ..._nfn; an explicit --feat_norm / --no-feat_norm still wins.
 keep: last
 loss_weights: none          # region_class only for the Africa-fix run: rft.sweep <this> ... -- --loss_weights
                             # region_class (the sweep then names the run ..._rwrc)
