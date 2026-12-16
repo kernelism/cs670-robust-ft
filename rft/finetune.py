@@ -90,17 +90,31 @@ def make_lr_lambda(warmup: int, total: int):
     return f
 
 
-def deadline_reached(now: float, deadline: float | None, history: list) -> bool:
+FINAL_EVAL_FALLBACK_S = 15 * 60   # final 4-split eval + final.pt save when no id_val eval has been timed yet
+FINAL_SAVE_MARGIN_S = 120
+
+
+def final_eval_seconds(history: list, n_eval: int, n_id_val: int) -> float:
+    """Time the last epoch must leave for the final eval on every eval split (+ final.pt save): the last epoch's
+    id_val eval rate x the eval images, +25 % and a save margin; FINAL_EVAL_FALLBACK_S without a timed eval."""
+    t = history[-1].get("eval_seconds") if history else None
+    if not t or not n_id_val:
+        return float(FINAL_EVAL_FALLBACK_S)
+    return 1.25 * n_eval * float(t) / n_id_val + FINAL_SAVE_MARGIN_S
+
+
+def deadline_reached(now: float, deadline: float | None, history: list, final_eval_s: float = 0.0) -> bool:
     """True if the next epoch should not start: the deadline has passed, or 1.1x the mean of the last
-    (up to) 3 epochs would overrun it. With no epoch timed yet, only a passed deadline stops."""
+    (up to) 3 epochs (+ final_eval_s, the final eval + save, when the next epoch is the last) would overrun it.
+    With no epoch timed yet, only a passed deadline (or the final eval alone) stops."""
     if deadline is None:
         return False
     if now >= deadline:
         return True
-    if not history:
+    per_epoch = float(np.mean([h["seconds"] for h in history[-3:]])) if history else 0.0
+    if not history and not final_eval_s:
         return False
-    per_epoch = float(np.mean([h["seconds"] for h in history[-3:]]))
-    return now + 1.1 * per_epoch > deadline
+    return now + 1.1 * per_epoch + final_eval_s > deadline
 
 
 KEEPS = ("best", "last")
@@ -310,11 +324,14 @@ def train(cfg: dict) -> dict:
     deadline, limit_name = min(limits) if limits else (None, None)
     epochs_this_session = 0
     status, stop_reason = "done", None
+    n_eval = int(meta.split.isin(list(cfg["eval_splits"])).sum())
     for epoch in range(state["epoch"] + 1, cfg["epochs"] + 1):
-        if deadline_reached(time.time(), deadline, state["history"]):
+        final_s = final_eval_seconds(state["history"], n_eval, len(val_ds)) if epoch == cfg["epochs"] else 0.0
+        if deadline_reached(time.time(), deadline, state["history"], final_s):
             status, stop_reason = "incomplete", limit_name
             print(f"[{run}] stopping before epoch {epoch}: it would end after the {limit_name} "
-                  f"({time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(deadline))}); rerun to resume from last.pt",
+                  + (f"with the final eval + save (~{final_s / 60:.0f} min) " if final_s else "")
+                  + f"({time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(deadline))}); rerun to resume from last.pt",
                   flush=True)
             break
         if cfg.get("stop_after_epochs") and epochs_this_session >= cfg["stop_after_epochs"]:
@@ -355,11 +372,13 @@ def train(cfg: dict) -> dict:
                     print(f"  ep{epoch} step {state['step']}/{total_steps} loss {run_loss / n_seen:.4f} "
                           f"lr {sched.get_last_lr()[0]:.2e} {rate:.0f} img/s", flush=True)
         val_loader = make_loader(val_ds, eval_bs, shuffle=False, num_workers=nw, device=device)
+        t_eval = time.time()
         logits, yv, _ = predict_logits(model, val_loader, device, desc="id_val")
         acc = float((logits.argmax(1) == yv).mean())
         secs = time.time() - t0
         state["history"].append(dict(epoch=epoch, train_loss=run_loss / max(1, n_seen), id_val_acc=acc,
-                                     seconds=round(secs, 1), lr_end=sched.get_last_lr()[0]))
+                                     seconds=round(secs, 1), eval_seconds=round(time.time() - t_eval, 2),
+                                     lr_end=sched.get_last_lr()[0]))
         state["epoch"] = epoch
         print(f"[{run}] epoch {epoch}/{cfg['epochs']} loss {run_loss / max(1, n_seen):.4f} "
               f"id_val {acc:.4f} ({secs / 60:.1f} min)", flush=True)

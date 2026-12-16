@@ -385,3 +385,17 @@ def test_matched_recipe_resume_matches_uninterrupted(contract, tmp_path):
     for k in a:
         assert torch.allclose(a[k], b[k], atol=1e-6), k
     assert _run_json(tmp_path, "resumed")["loss_weight_max"] == _run_json(tmp_path, "straight")["loss_weight_max"]
+
+
+def test_the_last_epoch_must_leave_time_for_the_final_four_split_eval_and_save():
+    from rft.finetune import FINAL_EVAL_FALLBACK_S, deadline_reached, final_eval_seconds
+
+    hist = [dict(seconds=100.0)]
+    assert not deadline_reached(1000.0, 1111.0, hist, final_eval_s=0.0)
+    assert deadline_reached(1000.0, 1111.0, hist, final_eval_s=60.0)    # epoch fits, epoch + final eval does not
+    assert not deadline_reached(1000.0, 1200.0, hist, final_eval_s=60.0)
+    assert deadline_reached(1000.0, 1800.0, [], final_eval_s=900.0)     # no epoch timed: the eval alone overruns
+    # estimate: id_val eval rate of the last epoch x the eval images (+25 %, + save margin); 15 min without one
+    assert final_eval_seconds([dict(seconds=100.0)], n_eval=4000, n_id_val=1000) == FINAL_EVAL_FALLBACK_S == 900
+    est = final_eval_seconds([dict(seconds=100.0, eval_seconds=10.0)], n_eval=4000, n_id_val=1000)
+    assert est == pytest.approx(1.25 * 40.0 + 120.0)
