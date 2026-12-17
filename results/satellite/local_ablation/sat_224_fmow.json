@@ -1,0 +1,22 @@
+{
+ "cfg": "sat_224_fmow",
+ "backbone": "dinov3_vitl16_sat",
+ "size": 224,
+ "norm": "fmow",
+ "mean": [
+  0.416,
+  0.419,
+  0.391
+ ],
+ "std": [
+  0.25,
+  0.246,
+  0.251
+ ],
+ "device": "mps",
+ "num_prefix_tokens": 5,
+ "tokens": 201,
+ "seconds": 368.2,
+ "n_images": 5000,
+ "ms_per_image": 73.6
+}

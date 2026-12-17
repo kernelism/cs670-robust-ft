@@ -1,0 +1,22 @@
+{
+ "cfg": "sat_224",
+ "backbone": "dinov3_vitl16_sat",
+ "size": 224,
+ "norm": "model",
+ "mean": [
+  0.43,
+  0.411,
+  0.296
+ ],
+ "std": [
+  0.213,
+  0.156,
+  0.143
+ ],
+ "device": "mps",
+ "num_prefix_tokens": 5,
+ "tokens": 201,
+ "seconds": 377.2,
+ "n_images": 5000,
+ "ms_per_image": 75.4
+}

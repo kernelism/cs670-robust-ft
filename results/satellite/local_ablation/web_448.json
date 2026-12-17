@@ -1,0 +1,22 @@
+{
+ "cfg": "web_448",
+ "backbone": "dinov3_vitl16_web",
+ "size": 448,
+ "norm": "model",
+ "mean": [
+  0.485,
+  0.456,
+  0.406
+ ],
+ "std": [
+  0.229,
+  0.224,
+  0.225
+ ],
+ "device": "mps",
+ "num_prefix_tokens": 5,
+ "tokens": 789,
+ "seconds": 1539.0,
+ "n_images": 5000,
+ "ms_per_image": 307.8
+}

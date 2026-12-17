@@ -1,0 +1,24 @@
+{
+ "cfg": "satlas_256",
+ "backbone": "satlas_swinv2b",
+ "size": 256,
+ "norm": "model",
+ "mean": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "std": [
+  1.0,
+  1.0,
+  1.0
+ ],
+ "device": "mps",
+ "stage4_grid": [
+  8,
+  8
+ ],
+ "seconds": 207.6,
+ "n_images": 5000,
+ "ms_per_image": 41.5
+}
