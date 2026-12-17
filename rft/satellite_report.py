@@ -11,7 +11,8 @@ cross-checked against rft.metrics for every run (stops on a mismatch).
 Outputs in --out:
   wilds_eval_runs.csv      every run x eval split: acc_avg, acc_worst_region (+ name), acc_worst_year
   selected_wilds.csv       per (backbone, method): seed mean/std of the official metrics, in %
-  leaderboard.csv/.md      WILDS leaderboard rows + ours (rft.leaderboard)
+  leaderboard.csv/.md      WILDS leaderboard rows + ours (rft.leaderboard); a run at a non-default input size
+                           (run.json input_size, e.g. lp_satlas_swinv2b_r512) is its own row ("LP @512")
   main_scatter.csv         per backbone: x = LP OOD test acc, y = robust FT minus FT; robust = LP-FT or WiSE
                            (alpha on id_val), whichever has the higher id_val acc. The OOD-test oracle
                            (max of the two on test) is a reported column, never plotted.
@@ -74,6 +75,10 @@ def discover(outputs_dirs, include_incomplete=False) -> pd.DataFrame:
     # the Africa fix (--loss_weights region_class) is its own method, never averaged into plain FT
     rw = [i.get("loss_weights", "none") == "region_class" for i in info]
     runs.loc[rw, "method"] = runs.loc[rw, "method"] + "_rwrc"
+    # an input-size override (rft.linear_probe --input_size, e.g. Satlas LP @512) is its own method too ("lp_r512"),
+    # so the main scatter keeps the backbone's default-size LP point
+    sz = [f"_r{int(i['input_size'])}" if i.get("input_size") is not None else "" for i in info]
+    runs["method"] = runs["method"] + sz
     return runs
 
 

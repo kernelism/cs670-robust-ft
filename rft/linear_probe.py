@@ -13,6 +13,10 @@ Parthav's CLIP linear probe (clip_fmow.train_linear_head). Torch L-BFGS (lr 1, h
 line search, one step of up to 300 iterations) on L2-normalised features, full batch, zero-initialised
 weight and bias, loss = mean cross-entropy + wd * ||W||^2 (bias unpenalised), wd in {0, 1e-7, 1e-6, 1e-5,
 1e-4} picked on id_val accuracy (ties -> the earlier wd in the grid). The head is saved with feat_norm=True.
+
+--input_size N: the probe of features extracted with `rft.features --input_size N` (same recipe). Part of the run
+identity: default features_dir features/<backbone>_rN and run lp_<backbone>_rN; the features' input_size.json must
+match; run.json records input_size. An N equal to the backbone's own size is no override.
 """
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ from sklearn.preprocessing import StandardScaler
 
 from .data import SPLITS, stratified_subset
 from .evaluate import write_preds
-from .features import load_features
+from .features import check_size_marker, input_size_override, load_features, size_suffix
 from .models import head_hash, save_head
 from .utils import get_device, load_yaml, resolve_data_dir, write_json
 
@@ -168,6 +172,7 @@ def main(argv=None):
     ap.add_argument("--wds", type=float, nargs="+", default=LBFGS_WDS, help="lbfgs: weight-decay grid")
     ap.add_argument("--lbfgs_iters", type=int, default=LBFGS_ITERS)
     ap.add_argument("--device", help="lbfgs: torch device (default cuda > mps > cpu)")
+    ap.add_argument("--input_size", type=int, help="features extracted with rft.features --input_size (run _r<N>)")
     a = ap.parse_args(argv)
     matched = a.backbone in LBFGS_ONLY_BACKBONES
     solver = a.solver or load_yaml(a.config).get("lp_solver") or ("lbfgs" if matched else "sklearn")
@@ -178,11 +183,14 @@ def main(argv=None):
                          f"not {solver!r}")
     feat_norm = True if solver == "lbfgs" else a.feat_norm
 
-    fdir = Path(a.features_dir or f"features/{a.backbone}")
+    size = input_size_override(a.backbone, a.input_size)
+    name = a.backbone + size_suffix(size)
+    fdir = Path(a.features_dir or f"features/{name}")
+    check_size_marker(fdir, a.backbone, size)
     num_classes = a.num_classes
     if num_classes is None:
         num_classes = len(json.loads((resolve_data_dir(a.data_dir) / "classes.json").read_text()))
-    run = a.run or f"lp_{a.backbone}" + (f"_n{a.train_subset}" if a.train_subset else "")
+    run = a.run or f"lp_{name}" + (f"_n{a.train_subset}" if a.train_subset else "")
     run_dir = Path(a.out_dir) / run
 
     Xtr, itr, ytr = load_features(fdir, "train")
@@ -216,7 +224,8 @@ def main(argv=None):
         print(f"  {split}: acc={(logits.argmax(1) == y).mean():.4f} (n={len(y)})", flush=True)
     write_json(dict(method="lp", backbone=a.backbone, solver=solver, **reg, train_subset=a.train_subset,
                     head_hash=head_hash(run_dir / "head.pt"),
-                    subset_seed=a.subset_seed, seed=0, feat_norm=feat_norm, n_train=int(len(ytr))),
+                    subset_seed=a.subset_seed, seed=0, feat_norm=feat_norm, n_train=int(len(ytr)),
+                    **(dict(input_size=size) if size is not None else {})),
                run_dir / "run.json")
     return run_dir
 

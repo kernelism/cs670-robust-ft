@@ -267,3 +267,116 @@ def test_old_backbones_still_default_to_sklearn(tmp_path):
         run_dir = lp_main(["--backbone", key, "--features_dir", str(tmp_path / "f"), "--out_dir", str(tmp_path / "o"),
                            "--num_classes", "4", "--Cs", "1.0", "--no_refine"])
         assert json.loads((run_dir / "run.json").read_text())["solver"] == "sklearn"
+
+
+# ---- input-size override (Satlas LP @512) ---------------------------------------------------------
+def test_input_size_override_changes_only_the_resize_of_the_eval_transform():
+    from PIL import Image
+    import torchvision.transforms as T
+    import torchvision.transforms.functional as TF
+
+    from rft.evaluate import eval_transform
+
+    base, big = eval_transform("satlas_swinv2b"), eval_transform("satlas_swinv2b", 512)
+    assert [type(t) for t in base.transforms] == [type(t) for t in big.transforms]
+    for a, b in zip(base.transforms, big.transforms):
+        if isinstance(a, (T.Resize, T.CenterCrop)):
+            assert a.size in (256, [256], (256, 256)) and b.size in (512, [512], (512, 512))
+            if isinstance(a, T.Resize):
+                assert a.interpolation == b.interpolation == T.InterpolationMode.BICUBIC
+        else:
+            assert repr(a) == repr(b)   # ToTensor, Normalize(mean 0, std 1): x / 255, unchanged
+    img = Image.fromarray(np.random.default_rng(0).integers(0, 256, (224, 224, 3), dtype=np.uint8))
+    x = big(img)
+    want = TF.to_tensor(TF.resize(img, 512, interpolation=T.InterpolationMode.BICUBIC))
+    assert x.shape == (3, 512, 512) and torch.equal(x, want)
+
+
+def test_an_input_size_equal_to_the_backbones_own_is_no_override():
+    from rft.features import input_size_override, size_suffix
+
+    assert input_size_override("satlas_swinv2b", None) is None
+    assert input_size_override("satlas_swinv2b", 256) is None
+    assert input_size_override("satlas_swinv2b", 512) == 512
+    assert size_suffix(None) == "" and size_suffix(512) == "_r512"
+
+
+def test_features_cli_input_size_gets_its_own_directory_and_marker(contract, tmp_path, monkeypatch):
+    import json
+
+    from PIL import Image
+
+    from rft.features import main as features_main
+
+    seen = []
+    real = extract_split_features
+
+    def spy(model, data_dir, split, out_dir, device, *a, transform=None, **kw):
+        seen.append(tuple(transform(Image.new("RGB", (224, 224))).shape))
+        return real(model, data_dir, split, out_dir, device, *a, transform=transform, **kw)
+    monkeypatch.setattr("rft.features.extract_split_features", spy)
+    monkeypatch.chdir(tmp_path)
+    features_main(["--backbone", "test_satlas", "--data_dir", str(contract), "--num_classes", "4", "--device", "cpu",
+                   "--num_workers", "0", "--splits", "id_val", "--input_size", "512"])
+    d = tmp_path / "features" / "test_satlas_r512"
+    assert (d / "id_val.npy").exists()
+    assert json.loads((d / "input_size.json").read_text()) == dict(backbone="test_satlas", input_size=512)
+    assert not (tmp_path / "features" / "test_satlas").exists()   # the default-size cache is never touched
+    assert seen == [(3, 512, 512)]
+
+
+def test_features_cli_refuses_to_mix_input_sizes_in_one_directory(contract, tmp_path):
+    from rft.features import main as features_main
+
+    fdir = tmp_path / "f"
+    fdir.mkdir()
+    _fake_features(fdir)   # default-size features already there, no marker
+    with pytest.raises(SystemExit, match="input_size"):
+        features_main(["--backbone", "test_satlas", "--data_dir", str(contract), "--out", str(fdir),
+                       "--num_classes", "4", "--device", "cpu", "--num_workers", "0", "--splits", "id_val",
+                       "--input_size", "512"])
+
+
+def _sized_features(root, name, backbone, size):
+    import json
+
+    d = root / "features" / name
+    d.mkdir(parents=True)
+    _fake_features(d)
+    if size is not None:
+        (d / "input_size.json").write_text(json.dumps(dict(backbone=backbone, input_size=size)))
+    return d
+
+
+def test_lp_cli_input_size_names_the_run_r512_and_never_touches_the_default_lp(tmp_path, monkeypatch):
+    import json
+
+    from rft.linear_probe import main as lp_main
+
+    monkeypatch.chdir(tmp_path)
+    bb = "satlas_swinv2b"
+    _sized_features(tmp_path, bb, bb, None)
+    _sized_features(tmp_path, f"{bb}_r512", bb, 512)
+    base = lp_main(["--backbone", bb, "--out_dir", "o", "--num_classes", "4", "--device", "cpu"])
+    before = {p.name: p.read_bytes() for p in base.iterdir()}
+    big = lp_main(["--backbone", bb, "--out_dir", "o", "--num_classes", "4", "--device", "cpu", "--input_size", "512"])
+    assert base.name == f"lp_{bb}" and big.name == f"lp_{bb}_r512" and big != base
+    assert {p.name: p.read_bytes() for p in base.iterdir()} == before
+    info = json.loads((big / "run.json").read_text())
+    assert info["input_size"] == 512 and info["solver"] == "lbfgs" and info["method"] == "lp"
+    assert [r["wd"] for r in json.loads((big / "lp_sweep.json").read_text())] == LBFGS_WDS
+    assert "input_size" not in json.loads((base / "run.json").read_text())   # default-size run.json unchanged
+
+
+def test_lp_cli_refuses_features_of_another_input_size(tmp_path, monkeypatch):
+    from rft.linear_probe import main as lp_main
+
+    monkeypatch.chdir(tmp_path)
+    bb = "satlas_swinv2b"
+    plain = _sized_features(tmp_path, "plain", bb, None)
+    big = _sized_features(tmp_path, "big", bb, 512)
+    with pytest.raises(SystemExit, match="input_size"):   # --input_size 512 on default-size features
+        lp_main(["--backbone", bb, "--features_dir", str(plain), "--out_dir", "o", "--num_classes", "4",
+                 "--input_size", "512"])
+    with pytest.raises(SystemExit, match="input_size"):   # default-size LP on 512 features
+        lp_main(["--backbone", bb, "--features_dir", str(big), "--out_dir", "o", "--num_classes", "4"])

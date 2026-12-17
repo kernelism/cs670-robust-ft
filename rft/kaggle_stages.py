@@ -17,8 +17,11 @@ a dry run (`scripts/kaggle_api.py launch --dry-run`, tests) records every comman
             zero-shot + features -> LP; (f) CLIP-L FT (random head), LP-FT, WiSE (LP start), wise_zs (zero-shot
             start), then the same family for every extra CLIP_FULL key; (g) last: DINOv3-sat seeds 1-2 FT, then
             their robust variant SAT_ROBUST (lpft | wise).
-  satC      Africa fix: FT with --loss_weights region_class (run name ..._nfn_rwrc) on AFRICA_BACKBONE, then satB's
-            jobs (carry-over, so both GPUs stay busy; needs SAT_ROBUST too).
+  satC      Africa fix: FT with --loss_weights region_class (run name ..._nfn_rwrc) on AFRICA_BACKBONE; then the
+            Satlas LP at 512 px input (its pretraining size; a local ablation gained ~5.5 id_val points over 256):
+            features_satlas_swinv2b_r512 -> lp_satlas_swinv2b_r512 (+ wilds_eval); then satB's jobs (carry-over, so
+            both GPUs stay busy; needs SAT_ROBUST too). Time: Satlas features at 256 took ~0.32 h for all splits on
+            one T4; at 512 (~4x the pixels) expect ~1.3 h, at eval batch HIRES_EVAL_BS.
 Random-head FT (--method ft) runs without feature normalisation (configs: ft_feat_norm: false; LP, LP-FT, WiSE and
 ft_zs keep feat_norm): with it, at lr 3e-5 the loss stayed near ln 62 (satA's DINOv3 FT: 4.13 -> ~3.3 at epoch 3 of
 5). Those runs are named ..._nfn (finetune.default_run_name), so the broken satA runs (same name without _nfn) are
@@ -88,6 +91,8 @@ KILL_TERM_WAIT_S = 60       # SIGTERM -> wait -> SIGKILL
 WATCH_POLL_S = 30
 DONE = ("done", "already done")
 TAIL_LINES = 40
+HIRES = (("satlas_swinv2b", 512),)   # satC: (backbone, input size) LPs at a non-default input size
+HIRES_EVAL_BS = 32   # feature batch for those (Swin-v2-B @512, fp16 autocast, no grad: well inside a 16 GB T4)
 
 
 @dataclass
@@ -183,22 +188,31 @@ def _dl(ctx: Ctx) -> str:
     return f" --deadline {ctx.deadline:.0f}" if ctx.deadline else ""
 
 
-def features_job(ctx: Ctx, key: str, deps=(), always: bool = False) -> Job:
-    fdir = Path(ctx.feat) / key
+def _sized(key: str, input_size: int | None) -> tuple[str, str]:
+    """(name, extra args) of an input-size override: (key, '') or (key_r<N>, ' --input_size N')."""
+    return (key, "") if input_size is None else (f"{key}_r{int(input_size)}", f" --input_size {int(input_size)}")
+
+
+def features_job(ctx: Ctx, key: str, deps=(), always: bool = False, input_size: int | None = None,
+                 batch_size: int | None = None) -> Job:
+    name, sz = _sized(key, input_size)
+    fdir = Path(ctx.feat) / name
+    bs = f" --batch_size {int(batch_size)}" if batch_size else ""
 
     def done():   # cached features, or the LP they feed is already finished (features are not saved on Kaggle)
-        lp = Path(ctx.out) / f"lp_{key}"
+        lp = Path(ctx.out) / f"lp_{name}"
         return (all((fdir / f"{s}{x}.npy").exists() for s in SPLITS for x in ("", "_idx", "_y"))
                 or ((lp / "head.pt").exists() and (lp / "run.json").exists()))
-    return Job(f"features_{key}", f"python -m rft.features --backbone {key} --data_dir {ctx.data} --out {fdir} "
-               f"--weights_log {ctx.out}/weights/{key}.json", done=done, deps=tuple(deps), always=always)
+    return Job(f"features_{name}", f"python -m rft.features --backbone {key} --data_dir {ctx.data} --out {fdir} "
+               f"--weights_log {ctx.out}/weights/{name}.json{sz}{bs}", done=done, deps=tuple(deps), always=always)
 
 
-def lp_job(ctx: Ctx, key: str) -> Job:
-    d = Path(ctx.out) / f"lp_{key}"
-    return Job(f"lp_{key}", f"python -m rft.linear_probe --config configs/{key}.yaml --backbone {key} "
-               f"--features_dir {ctx.feat}/{key} --data_dir {ctx.data} --out_dir {ctx.out}",
-               deps=(f"features_{key}",), done=lambda: (d / "head.pt").exists() and (d / "run.json").exists())
+def lp_job(ctx: Ctx, key: str, input_size: int | None = None) -> Job:
+    name, sz = _sized(key, input_size)
+    d = Path(ctx.out) / f"lp_{name}"
+    return Job(f"lp_{name}", f"python -m rft.linear_probe --config configs/{key}.yaml --backbone {key} "
+               f"--features_dir {ctx.feat}/{name} --data_dir {ctx.data} --out_dir {ctx.out}{sz}",
+               deps=(f"features_{name}",), done=lambda: (d / "head.pt").exists() and (d / "run.json").exists())
 
 
 def zs_head_path(ctx: Ctx, key: str) -> str:
@@ -369,8 +383,17 @@ def plan_satB(ctx: Ctx) -> list[Job]:
     return _carry_over(jobs, sat_a)
 
 
+def _hires_lp(ctx: Ctx, key: str, input_size: int) -> list[Job]:
+    """features -> LP (+ wilds_eval) at a non-default input size: runs features_<key>_r<N>, lp_<key>_r<N>."""
+    return [features_job(ctx, key, input_size=input_size, batch_size=HIRES_EVAL_BS),
+            *with_eval(ctx, lp_job(ctx, key, input_size=input_size))]
+
+
 def plan_satC(ctx: Ctx) -> list[Job]:
-    return _carry_over(with_eval(ctx, ft_job(ctx, ctx.africa, "ft", loss_weights="region_class")), plan_satB(ctx))
+    jobs = with_eval(ctx, ft_job(ctx, ctx.africa, "ft", loss_weights="region_class"))
+    for key, size in HIRES:
+        jobs += _hires_lp(ctx, key, size)
+    return _carry_over(jobs, plan_satB(ctx))
 
 
 PLANS = dict(session0=plan_session0, satA=plan_satA, satB=plan_satB, satC=plan_satC, satP=plan_satP)

@@ -80,9 +80,11 @@ def predict(model, data_dir, run_dir, splits, transform, device, batch_size=128,
     return paths
 
 
-def eval_transform(backbone: str):
+def eval_transform(backbone: str, input_size: int | None = None):
+    """The backbone's eval transform; input_size overrides only the resize target (None = backbone_spec's)."""
     spec = backbone_spec(backbone)
-    return build_transform(spec["mean"], spec["std"], train=False, input_size=spec["input_size"])
+    return build_transform(spec["mean"], spec["std"], train=False,
+                           input_size=spec["input_size"] if input_size is None else int(input_size))
 
 
 def load_model_weights(model, ckpt_path):

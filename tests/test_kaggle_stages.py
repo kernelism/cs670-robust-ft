@@ -335,7 +335,7 @@ def test_satA_satP_split_and_the_satB_priority_order(tmp_path):
     assert not any(n.startswith(("ft_skyclip", "lpft_skyclip")) for n in b2)
     # satC: its reweighted fixed FT first, then satB's jobs (which include satA's leftovers)
     c = [j.name for j in ks.plan("satC", _ctx(tmp_path, robust="lpft", africa="satlas_swinv2b")) if j.gpu]
-    assert c == ["ft_satlas_swinv2b_lr3e-05_s0_nfn_rwrc"] + b
+    assert c == ["ft_satlas_swinv2b_lr3e-05_s0_nfn_rwrc", "features_satlas_swinv2b_r512", "lp_satlas_swinv2b_r512"] + b
     assert ks.run_name("satlas_swinv2b", "ft", loss_weights="region_class") == c[0]
 
 
@@ -413,3 +413,62 @@ def test_run_stage_preflights_before_adopting_and_always_hands_off(monkeypatch, 
     with pytest.raises(RuntimeError, match="scheduler bug"):
         ks.run_stage("satA", _ctx(tmp_path))
     assert calls == ["adopt", "handoff"]
+
+
+# ---- satC: Satlas LP @512 ---------------------------------------------------------------------------------------
+def _plan_hash(jobs):
+    import hashlib
+
+    dump = json.dumps([[j.name, j.cmd, j.gpu, list(j.deps), j.always, j.ckpt_needed, j.resume_ckpt] for j in jobs])
+    return len(jobs), hashlib.sha256(dump.encode()).hexdigest()
+
+
+def _fixed_ctx(**kw):
+    return ks.Ctx(**dict(data="/d", out="/o", ckpt="/c", feat="/f", work="/w", logs=None, deadline=1.7e9, **kw))
+
+
+def test_satB_plan_and_satC_carry_over_are_byte_identical_to_f4055b7():
+    """Snapshot of (name, cmd, gpu, deps, always, ckpt_needed, resume_ckpt) per job from f4055b7 (satB running)."""
+    assert _plan_hash(ks.plan("satB", _fixed_ctx(robust="lpft"))) == (
+        63, "c272f5a19fa5edfe9a01ec20f2f21fb8163003bad4a7d9ae55c76b8d7de05afd")
+    assert _plan_hash(ks.plan("satB", _fixed_ctx(robust="wise", clip_full=("remoteclip_vitl14", "skyclip_vitl14")))) == (
+        87, "d56fe09820e0803c2cc40ba608ce05ef1b13399f061726b6342c26d06bbfa6b4")
+    c = [j for j in ks.plan("satC", _fixed_ctx(robust="lpft", africa="dinov3_vitl16_sat")) if "_r512" not in j.name]
+    assert _plan_hash(c) == (65, "dc264e01f97c4814b286f42eea8f963f2bb7e725b4f4a1ecae5e92457e302491")
+
+
+def test_satC_runs_the_satlas_512_lp_right_after_the_africa_ft(tmp_path):
+    ctx = _ctx(tmp_path, robust="lpft", africa="dinov3_vitl16_sat")
+    jobs = ks.plan("satC", ctx)
+    names = [j.name for j in jobs]
+    rw = ks.run_name("dinov3_vitl16_sat", "ft", loss_weights="region_class")
+    assert names[:5] == [rw, f"wilds_eval_{rw}", "features_satlas_swinv2b_r512", "lp_satlas_swinv2b_r512",
+                         "wilds_eval_lp_satlas_swinv2b_r512"]
+    f, lp, ev = (next(j for j in jobs if j.name == n) for n in names[2:5])
+    assert f.gpu and lp.gpu and not ev.gpu
+    assert lp.deps == (f.name,) and ev.deps == (lp.name,)
+    assert f"--out {ctx.feat}/satlas_swinv2b_r512 " in f.cmd and " --input_size 512" in f.cmd
+    assert f" --batch_size {ks.HIRES_EVAL_BS}" in f.cmd and ks.HIRES_EVAL_BS <= 32
+    assert f"--weights_log {ctx.out}/weights/satlas_swinv2b_r512.json" in f.cmd
+    assert f"--features_dir {ctx.feat}/satlas_swinv2b_r512 " in lp.cmd and lp.cmd.endswith(" --input_size 512")
+    assert "--config configs/satlas_swinv2b.yaml" in lp.cmd   # same L-BFGS recipe as the 256 LP
+    assert ev.cmd.endswith(f" {ctx.out}/lp_satlas_swinv2b_r512")
+    # no collision with the default-size Satlas features / LP (satA's, carried over in satB)
+    base_f, base_lp = (next(j for j in jobs if j.name == n) for n in ("features_satlas_swinv2b", "lp_satlas_swinv2b"))
+    assert "--input_size" not in base_f.cmd + base_lp.cmd and f"--out {ctx.feat}/satlas_swinv2b " in base_f.cmd
+    assert f"--batch_size" not in base_f.cmd and f"{ctx.out}/weights/satlas_swinv2b.json" in base_f.cmd
+
+
+def test_the_512_jobs_are_not_done_because_the_256_lp_is(tmp_path):
+    ctx = _ctx(tmp_path, robust="lpft", africa="dinov3_vitl16_sat")
+    f, lp = ks.features_job(ctx, "satlas_swinv2b", input_size=512), ks.lp_job(ctx, "satlas_swinv2b", input_size=512)
+    d = Path(ctx.out) / "lp_satlas_swinv2b"
+    d.mkdir(parents=True)
+    (d / "head.pt").write_text("h")
+    (d / "run.json").write_text("{}")
+    assert ks.features_job(ctx, "satlas_swinv2b").done() and not f.done() and not lp.done()
+    d = Path(ctx.out) / "lp_satlas_swinv2b_r512"
+    d.mkdir(parents=True)
+    (d / "head.pt").write_text("h")
+    (d / "run.json").write_text("{}")
+    assert f.done() and lp.done()

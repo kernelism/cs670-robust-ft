@@ -212,3 +212,21 @@ def test_the_africa_reweighted_ft_is_its_own_row_not_averaged_into_ft(outputs, c
     sc = pd.read_csv(rep / "main_scatter.csv").set_index("backbone")
     assert sc.loc[bb, "gain_ood_avg"] == pytest.approx(25.0)   # FT point unchanged by the reweighted run
     assert "FT (region-class reweighted) (ours)" in set(pd.read_csv(rep / "leaderboard.csv").entry)
+
+
+def test_the_satlas_512_lp_is_its_own_leaderboard_row_and_the_scatter_keeps_the_default_lp(outputs, contract, tmp_path):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    bb = "dinov3_vitl16_sat"   # the fixture's backbone with every method; the row logic is backbone-agnostic
+    before = pd.read_csv(_cli(outputs, contract, tmp_path / "a") / "main_scatter.csv").set_index("backbone")
+    _fake_run(outputs, f"lp_{bb}_r512", meta, _ev(0.875, 0.875),
+              dict(method="lp", backbone=bb, seed=0, solver="lbfgs", head_hash="r512", input_size=512))
+    rep = _cli(outputs, contract, tmp_path / "b")
+    sel = pd.read_csv(rep / "selected_wilds.csv")
+    sel = sel[sel.backbone == bb].set_index("method")
+    assert sel.loc["lp", "chosen_runs"] == f"lp_{bb}" and sel.loc["lp_r512", "chosen_runs"] == f"lp_{bb}_r512"
+    sc = pd.read_csv(rep / "main_scatter.csv").set_index("backbone")
+    assert sc.loc[bb, "lp_ood_avg"] == pytest.approx(before.loc[bb, "lp_ood_avg"])   # the 256 LP point
+    board = pd.read_csv(rep / "leaderboard.csv")
+    row = board[board.entry == "LP @512 (ours)"]
+    assert len(row) == 1 and row.backbone.iloc[0] == bb and row.ood_avg.iloc[0] == pytest.approx(87.5)
+    assert "LP (ours)" in set(board[board.backbone == bb].entry)

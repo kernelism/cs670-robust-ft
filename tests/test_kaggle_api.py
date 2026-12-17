@@ -335,7 +335,10 @@ def test_satC_dry_run_is_the_reweighted_ft_then_the_carried_over_jobs(monkeypatc
     assert _by(cmds, "rft.wilds_eval", "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0_nfn")
     assert not _by(cmds, "/kaggle/working/outputs/ft_satlas_swinv2b_lr3e-05_s0 ")
     assert _by(cmds, "configs/dinov3_vitl16_sat.yaml --method lpft --seeds 2 ")   # satB carry-over
-    _check_full_family(cmds, SAT_A)                                                # satA carry-over
+    r512 = _by(cmds, "satlas_swinv2b_r512")                                        # Satlas LP @512
+    assert len(_by(r512, "rft.features", "--input_size 512")) == len(_by(r512, "rft.linear_probe", "--input_size 512")) == 1
+    assert _by(r512, "rft.wilds_eval", "/kaggle/working/outputs/lp_satlas_swinv2b_r512")
+    _check_full_family([c for c in cmds if c not in r512], SAT_A)                  # satA carry-over
 
 
 def test_satellite_stage_parameters_are_required_and_budget_defaults(monkeypatch):
