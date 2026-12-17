@@ -1,18 +1,21 @@
 import json
 import zlib
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
 from rft import satellite_report as SR
 from rft import wilds_eval as W
 from rft.evaluate import read_preds, write_preds
 
 SPLITS = ["id_val", "id_test", "val", "test"]
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def _fake_run(out, run, meta, acc_by_split, info):
+def _fake_run(out, run, meta, acc_by_split, info, wilds_eval=False):
     rng = np.random.default_rng(zlib.crc32(run.encode()))
     for split, acc in acc_by_split.items():
         m = meta[meta.split == split]
@@ -22,24 +25,46 @@ def _fake_run(out, run, meta, acc_by_split, info):
         pred = np.where(hit, y, (y + 1) % 4)
         write_preds(out / run, split, m.idx.to_numpy(), y, np.eye(4, dtype=np.float32)[pred] * 5)
     (out / run / "run.json").write_text(json.dumps(info))
+    if wilds_eval:  # what the wilds_eval stage leaves next to the preds (the report only checks it is complete)
+        (out / run / "wilds_eval.json").write_text(json.dumps({s: {"acc_avg": a} for s, a in acc_by_split.items()}))
 
 
 def _ev(idv, ood):
     return {"id_val": idv, "id_test": idv, "val": ood, "test": ood}
 
 
-def _backbone(out, meta, bb, lp, ft, lpft, wise):
-    """lp/ft/lpft = (id_val, ood) accuracies; wise = {alpha: (id_val, ood)}. id_val has 16 rows, test 24."""
+def _wise_grid(bb):
+    """The alpha grid the pipeline runs for this backbone: configs/<bb>.yaml wise_alphas, else rft.wise.ALPHAS."""
+    from rft.wise import ALPHAS
+    cfg = yaml.safe_load((ROOT / "configs" / f"{bb}.yaml").read_text())
+    return [float(a) for a in (cfg.get("wise_alphas") or ALPHAS)]
+
+
+FILLER = (0.0625, 0.0625)   # id_val 1/16: never the id_val-chosen alpha
+
+
+def _wise(out, meta, bb, seed, accs, ft_method="lpft", method="wise", alphas=None):
+    """One WiSE group. accs = {alpha: (id_val, ood)}; alphas = the grid written (default: the backbone's full grid),
+    alphas not in accs get FILLER."""
+    g = f"wise_{ft_method}_{bb}_lr3e-05_s{seed}"
+    for a in (_wise_grid(bb) if alphas is None else alphas):
+        _fake_run(out, f"{g}/a{a:.1f}", meta, _ev(*accs.get(a, FILLER)),
+                  dict(method=method, backbone=bb, alpha=a, lr=3e-5, seed=seed, ft_method=ft_method, wise_group=g,
+                       theta0_head_hash="h", theta1_init_head_hash="h"), wilds_eval=True)
+    return g
+
+
+def _backbone(out, meta, bb, lp, ft, lpft, wise, ft_info=None):
+    """lp/ft/lpft = (id_val, ood) accuracies; wise = {alpha: (id_val, ood)} (rest of the grid: FILLER); ft_info =
+    extra run.json keys of the FT / LP-FT runs. id_val has 16 rows, test 24."""
+    ft_info = ft_info or {}
     _fake_run(out, f"lp_{bb}", meta, _ev(*lp), dict(method="lp", backbone=bb, seed=0))
     for s in (0, 1):
-        _fake_run(out, f"ft_{bb}_lr3e-05_s{s}", meta, _ev(*ft), dict(method="ft", backbone=bb, lr=3e-5, seed=s))
+        _fake_run(out, f"ft_{bb}_lr3e-05_s{s}", meta, _ev(*ft),
+                  dict(method="ft", backbone=bb, lr=3e-5, seed=s, **ft_info))
     _fake_run(out, f"lpft_{bb}_lr3e-05_s0", meta, _ev(*lpft),
-              dict(method="lpft", backbone=bb, lr=3e-5, seed=0, init_head_hash="h"))
-    g = f"wise_lpft_{bb}_lr3e-05_s0"
-    for a, accs in wise.items():
-        _fake_run(out, f"{g}/a{a:.1f}", meta, _ev(*accs),
-                  dict(method="wise", backbone=bb, alpha=a, lr=3e-5, seed=0, ft_method="lpft", wise_group=g,
-                       theta0_head_hash="h", theta1_init_head_hash="h"))
+              dict(method="lpft", backbone=bb, lr=3e-5, seed=0, init_head_hash="h", **ft_info))
+    _wise(out, meta, bb, 0, wise)
 
 
 @pytest.fixture()
@@ -129,11 +154,7 @@ def test_robust_variant_is_chosen_on_seed0_id_val_not_the_seed_mean(contract, tm
     _backbone(out, meta, bb, lp=(0.5, 0.5), ft=(0.75, 0.5), lpft=(0.875, 0.625),
               wise={0.0: (0.5, 0.5), 1.0: (0.9375, 0.75)})  # WiSE seed 0: 15/16 > LP-FT 14/16
     for s in (1, 2):  # WiSE seeds 1-2 are poor on id_val: the seed mean (0.646) would pick LP-FT (1 seed)
-        g = f"wise_lpft_{bb}_lr3e-05_s{s}"
-        for a, accs in {0.0: (0.25, 0.25), 1.0: (0.5, 0.5)}.items():
-            _fake_run(out, f"{g}/a{a:.1f}", meta, _ev(*accs),
-                      dict(method="wise", backbone=bb, alpha=a, lr=3e-5, seed=s, ft_method="lpft", wise_group=g,
-                           theta0_head_hash="h", theta1_init_head_hash="h"))
+        _wise(out, meta, bb, s, {0.0: (0.25, 0.25), 1.0: (0.5, 0.5)})
     rep = _cli(out, contract, tmp_path)
     sel = pd.read_csv(rep / "selected_wilds.csv").set_index("method")
     assert sel.loc["wise", "n_seeds"] == 3 and sel.loc["lpft", "n_seeds"] == 1
@@ -230,3 +251,53 @@ def test_the_satlas_512_lp_is_its_own_leaderboard_row_and_the_scatter_keeps_the_
     row = board[board.entry == "LP @512 (ours)"]
     assert len(row) == 1 and row.backbone.iloc[0] == bb and row.ood_avg.iloc[0] == pytest.approx(87.5)
     assert "LP (ours)" in set(board[board.backbone == bb].entry)
+
+
+def test_fine_tunes_at_the_default_input_size_keep_their_method_and_labels(contract, tmp_path):
+    # finetune always records input_size in run.json; only a size different from the backbone's default is its own
+    # method (the Kaggle FT / LP-FT runs said 224 / 256 and became ft_r224, lpft_r256, so the figure lost every point)
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    out = tmp_path / "outputs"
+    for bb, size in (("dinov3_vitl16_web", 224), ("satlas_swinv2b", 256)):
+        _backbone(out, meta, bb, lp=(0.5, 0.5), ft=(0.75, 0.5), lpft=(0.875, 0.625), wise={1.0: (0.9375, 0.75)},
+                  ft_info=dict(input_size=size, feat_norm=False))
+    _fake_run(out, "lp_satlas_swinv2b_r512", meta, _ev(0.875, 0.875),
+              dict(method="lp", backbone="satlas_swinv2b", seed=0, head_hash="r512", input_size=512))
+    rep = _cli(out, contract, tmp_path)
+    sel = pd.read_csv(rep / "selected_wilds.csv")
+    assert set(zip(sel.backbone, sel.method)) == {(b, m) for b in ("dinov3_vitl16_web", "satlas_swinv2b")
+                                                  for m in ("lp", "ft", "lpft", "wise")} | {("satlas_swinv2b", "lp_r512")}
+    sc = pd.read_csv(rep / "main_scatter.csv", keep_default_na=False).set_index("backbone")
+    assert sc.loc["dinov3_vitl16_web", "skipped"] == "" and sc.loc["satlas_swinv2b", "skipped"] == ""
+    board = pd.read_csv(rep / "leaderboard.csv")
+    ours = board[board.source == "ours"]
+    assert {"FT (ours)", "LP-FT (ours)", "LP @512 (ours)"} <= set(ours.entry)
+    assert not ours.method.str.contains(r"_r(?:224|256)$").any()
+    for f in rep.glob("*.csv"):
+        assert "_r224" not in f.read_text() and "_r256" not in f.read_text(), f.name
+    assert "_r224" not in (rep / "leaderboard.md").read_text()
+
+
+def test_an_incomplete_wise_grid_is_skipped_and_listed(outputs, contract, tmp_path, capsys):
+    meta = pd.read_parquet(contract / "metadata.parquet")
+    bb = "dinov3_vitl16_sat"
+    # a deadline-cut second seed: a0.4 would win on id_val, but a0.5..a1.0 never ran
+    cut = _wise(outputs, meta, bb, 1, {0.4: (1.0, 1.0)}, alphas=[0.0, 0.2, 0.4])
+    # a zero-shot-start group whose last alpha has preds but no wilds_eval.json yet: also incomplete
+    zs = _wise(outputs, meta, bb, 0, {}, ft_method="ft_zs", method="wise_zs")
+    (outputs / zs / "a1.0" / "wilds_eval.json").unlink()
+    rep = _cli(outputs, contract, tmp_path)
+    sel = pd.read_csv(rep / "selected_wilds.csv")
+    sel = sel[sel.backbone == bb].set_index("method")
+    assert sel.loc["wise", "n_seeds"] == 1 and cut not in sel.loc["wise", "chosen_runs"]
+    assert sel.loc["wise", "alpha"] == pytest.approx(1.0)
+    assert "wise_zs" not in sel.index
+    assert not pd.read_csv(rep / "wilds_eval_runs.csv").run.str.startswith((cut, zs)).any()
+    sk = pd.read_csv(rep / "skipped_runs.csv").set_index("run")
+    assert sk.loc[cut, "backbone"] == bb and sk.loc[cut, "method"] == "wise"
+    assert sk.loc[cut, "reason"] == "incomplete WiSE grid: missing α=0.5/0.6/0.8/1"
+    assert sk.loc[zs, "reason"] == "incomplete WiSE grid: no wilds_eval.json for α=1"
+    printed = capsys.readouterr().out
+    assert cut in printed and "0.5/0.6/0.8/1" in printed and zs in printed
+    # complete groups are untouched: the fixture's seed-0 grids
+    assert "wise_lpft_dinov2_vitb14_lr3e-05_s0" not in sk.index

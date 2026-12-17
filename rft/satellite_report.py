@@ -11,8 +11,12 @@ cross-checked against rft.metrics for every run (stops on a mismatch).
 Outputs in --out:
   wilds_eval_runs.csv      every run x eval split: acc_avg, acc_worst_region (+ name), acc_worst_year
   selected_wilds.csv       per (backbone, method): seed mean/std of the official metrics, in %
-  leaderboard.csv/.md      WILDS leaderboard rows + ours (rft.leaderboard); a run at a non-default input size
-                           (run.json input_size, e.g. lp_satlas_swinv2b_r512) is its own row ("LP @512")
+  leaderboard.csv/.md      WILDS leaderboard rows + ours (rft.leaderboard); a run whose run.json input_size differs
+                           from the backbone's default (rft.models.backbone_spec; e.g. lp_satlas_swinv2b_r512) is its
+                           own row ("LP @512"); FT runs record their (default) input_size and stay plain FT/LP-FT
+  skipped_runs.csv         runs not used, with the reason: a WiSE group (wise_*/a<alpha>/) whose grid
+                           (configs/<bb>.yaml wise_alphas) is incomplete (an alpha without all eval preds +
+                           wilds_eval.json), e.g. cut by a deadline; also printed and in the figure note
   main_scatter.csv         per backbone: x = LP OOD test acc, y = robust FT minus FT; robust = LP-FT or WiSE
                            (alpha on id_val), whichever has the higher id_val acc. The OOD-test oracle
                            (max of the two on test) is a reported column, never plotted.
@@ -46,6 +50,7 @@ MATCHED_RECIPE = frozenset({"dinov3_vitl16_web", "dinov3_vitl16_sat", "satlas_sw
                             "clip_vitl14", "skyclip_vitl14", "remoteclip_vitl14"})
 # Categorical slots 1 and 2 of the validated palette (same as rft.cross_backbone); grey for unknown keys.
 FAMILY_COLOR = {"web": "#257de0", "remote sensing": "#f47230", "other": "#8a8a8a"}
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 DRIFT_TABLES = ("per_region", "per_year", "per_class_drop", "class_region", "worst_region_classes",
                 "shift_decomposition", "confusion_growth")
 
@@ -76,10 +81,71 @@ def discover(outputs_dirs, include_incomplete=False) -> pd.DataFrame:
     rw = [i.get("loss_weights", "none") == "region_class" for i in info]
     runs.loc[rw, "method"] = runs.loc[rw, "method"] + "_rwrc"
     # an input-size override (rft.linear_probe --input_size, e.g. Satlas LP @512) is its own method too ("lp_r512"),
-    # so the main scatter keeps the backbone's default-size LP point
-    sz = [f"_r{int(i['input_size'])}" if i.get("input_size") is not None else "" for i in info]
-    runs["method"] = runs["method"] + sz
-    return runs
+    # so the main scatter keeps the backbone's default-size LP point. finetune records input_size on every run, so
+    # only a size that differs from the backbone's default counts as an override.
+    runs["method"] = runs["method"] + [_size_suffix(r.run, r.backbone, i) for r, i in zip(runs.itertuples(), info)]
+    runs, skipped = drop_incomplete_wise(runs)
+    return runs.reset_index(drop=True), skipped
+
+
+def _size_suffix(run: str, backbone: str, info: dict) -> str:
+    n = info.get("input_size")
+    if n is None:
+        return ""
+    from .models import BACKBONES, backbone_spec
+
+    if backbone not in BACKBONES:
+        raise SystemExit(f"{run}: run.json input_size={n} for unknown backbone {backbone!r} (no default to compare)")
+    return "" if int(n) == int(backbone_spec(backbone)["input_size"]) else f"_r{int(n)}"
+
+
+def wise_grid(backbone: str) -> list[float]:
+    """The alpha grid the pipeline runs for this backbone (as rft.wise / rft.kaggle_stages): configs/<bb>.yaml
+    wise_alphas, else rft.wise.ALPHAS."""
+    from .utils import load_yaml
+    from .wise import ALPHAS
+
+    p = CONFIGS / f"{backbone}.yaml"
+    cfg = load_yaml(p) if p.exists() else {}
+    return [float(a) for a in (cfg.get("wise_alphas") or ALPHAS)]
+
+
+def _has_preds(splits: str) -> bool:
+    return set(W.EVAL_SPLITS) <= set(splits.split(","))
+
+
+def _has_wilds_eval(run_dir) -> bool:
+    """A wilds_eval.json covering every eval split (the pipeline's done-marker for a WiSE alpha)."""
+    try:
+        return set(W.EVAL_SPLITS) <= set(json.loads((Path(run_dir) / "wilds_eval.json").read_text()))
+    except (OSError, ValueError):
+        return False
+
+
+def drop_incomplete_wise(runs: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """A WiSE group (wise_*/a<alpha>/) is used only if every alpha of the backbone's grid is complete; otherwise all
+    of its alphas are dropped (an alpha picked from a deadline-cut grid is not the id_val choice) and the group is
+    returned in `skipped` (run, backbone, method, reason) with the missing alphas. Complete = preds for every eval
+    split and a wilds_eval.json covering them."""
+    wise = runs.method.isin(A.WISE_METHODS)
+    group = runs.wise_group.where(runs.wise_group.notna() & (runs.wise_group != ""),
+                                  runs.run.str.rsplit("/", n=1).str[0])
+    drop, rows = pd.Series(False, index=runs.index), []
+    for g, idx in runs[wise].groupby(group[wise], sort=True).groups.items():
+        r = runs.loc[idx]
+        preds = {round(float(a), 4): d for a, d, sp in zip(r.alpha, r.dir, r.splits) if _has_preds(sp)}
+        bb = r.backbone.iloc[0]
+        grid = wise_grid(bb)
+        missing = [a for a in grid if round(a, 4) not in preds]
+        no_eval = [a for a in grid if round(a, 4) in preds and not _has_wilds_eval(preds[round(a, 4)])]
+        if missing or no_eval:
+            drop[idx] = True
+            fmt = lambda xs: "/".join(f"{a:g}" for a in xs)
+            why = ([f"missing α={fmt(missing)}"] if missing else []) + \
+                  ([f"no wilds_eval.json for α={fmt(no_eval)}"] if no_eval else [])
+            rows.append(dict(run=g, backbone=bb, method=r.method.iloc[0],
+                             reason="incomplete WiSE grid: " + "; ".join(why)))
+    return runs[~drop], pd.DataFrame(rows, columns=["run", "backbone", "method", "reason"])
 
 
 def _run_json(d) -> dict:
@@ -163,7 +229,7 @@ def main_scatter(sel: pd.DataFrame) -> pd.DataFrame:
     return sc
 
 
-def fig_main(sc_all: pd.DataFrame, out: Path):
+def fig_main(sc_all: pd.DataFrame, out: Path, skipped_runs: pd.DataFrame | None = None):
     from matplotlib.lines import Line2D
 
     from .cross_backbone import INK, INK2, _plt, _save
@@ -205,6 +271,8 @@ def fig_main(sc_all: pd.DataFrame, out: Path):
     skipped = sc_all[sc_all.skipped != ""]
     if len(skipped):
         note += "\nNot plotted: " + "; ".join(f"{r.label} ({r.skipped})" for r in skipped.itertuples()) + "."
+    if skipped_runs is not None and len(skipped_runs):
+        note += "\nNot used: " + "; ".join(f"{r.run} ({r.reason})" for r in skipped_runs.itertuples()) + "."
     fig.text(0.01, -0.03, note, fontsize=9, color=INK2, va="top")
     fig.tight_layout(rect=(0, 0, 1, 0.9))
     _save(fig, out, "fig_pretrain_vs_gain")
@@ -272,7 +340,8 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
 
     cache = A.PredCache(meta)
-    runs = discover(a.outputs, a.include_incomplete)
+    runs, skipped_runs = discover(a.outputs, a.include_incomplete)
+    skipped_runs.to_csv(out / "skipped_runs.csv", index=False)
     summary = A.summarize(runs, meta, a.n_boot, cache)
     selected = A.select(summary)
     wruns = wilds_run_metrics(summary, meta, cache)
@@ -289,7 +358,7 @@ def main(argv=None):
     sc = main_scatter(sel)
     _round(sc).to_csv(out / "main_scatter.csv", index=False)
     if not sc.empty and (sc.skipped == "").any():
-        fig_main(sc, out)
+        fig_main(sc, out, skipped_runs)
 
     tables = A.drift_tables(A.representatives(selected), meta, classes, cache, n_boot=a.n_boot)
     for name in DRIFT_TABLES:
@@ -304,6 +373,8 @@ def main(argv=None):
                       "gain_worst_region"]].round(2).to_string(index=False))
         for r in sc[sc.skipped != ""].itertuples():
             print(f"main figure: skipped {r.backbone} ({r.skipped})")
+    for r in skipped_runs.itertuples():
+        print(f"not used: {r.run} ({r.reason})")
 
 
 if __name__ == "__main__":
