@@ -1,0 +1,105 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[export ft_rand_lr1e-04_s0] id_val=0.6170 agree=1.00000  id_test=0.6032 agree=1.00000  val=0.5876 agree=1.00000  test=0.5102 agree=1.00000
+[export ft_rand_lr1e-05_s0] id_val=0.6463 agree=1.00000  id_test=0.6314 agree=1.00000  val=0.6354 agree=1.00000  test=0.5689 agree=1.00000
+[export ft_rand_s0] id_val=0.6638 agree=1.00000  id_test=0.6570 agree=1.00000  val=0.6510 agree=1.00000  test=0.5742 agree=1.00000
+[export ft_rand_s1] id_val=0.6730 agree=1.00000  id_test=0.6561 agree=1.00000  val=0.6426 agree=1.00000  test=0.5651 agree=1.00000
+[export ft_rand_s2] id_val=0.6634 agree=1.00000  id_test=0.6595 agree=1.00000  val=0.6484 agree=1.00000  test=0.5727 agree=1.00000
+[export ft_zs_lr1e-04_s0] id_val=0.6753 agree=1.00000  id_test=0.6488 agree=1.00000  val=0.6329 agree=1.00000  test=0.5618 agree=1.00000
+[export ft_zs_lr1e-05_s0] id_val=0.6949 agree=1.00000  id_test=0.6683 agree=1.00000  val=0.6622 agree=1.00000  test=0.5978 agree=1.00000
+[export ft_zs_s0] id_val=0.7012 agree=1.00000  id_test=0.6731 agree=1.00000  val=0.6623 agree=1.00000  test=0.5930 agree=1.00000
+[export ft_zs_s1] id_val=0.7000 agree=1.00000  id_test=0.6757 agree=1.00000  val=0.6681 agree=1.00000  test=0.5953 agree=1.00000
+[export ft_zs_s2] id_val=0.6958 agree=1.00000  id_test=0.6761 agree=1.00000  val=0.6667 agree=1.00000  test=0.5974 agree=1.00000
+[export linprobe] id_val=0.4972 agree=1.00000  id_test=0.4814 agree=1.00000  val=0.4891 agree=1.00000  test=0.4325 agree=1.00000
+[export lpft_lr1e-04_s0] id_val=0.6702 agree=1.00000  id_test=0.6518 agree=1.00000  val=0.6315 agree=1.00000  test=0.5598 agree=1.00000
+[export lpft_lr1e-05_s0] id_val=0.6789 agree=1.00000  id_test=0.6540 agree=1.00000  val=0.6431 agree=1.00000  test=0.5813 agree=1.00000
+[export lpft_lr3e-06_s0] id_val=0.6461 agree=1.00000  id_test=0.6185 agree=1.00000  val=0.6238 agree=1.00000  test=0.5552 agree=1.00000
+[export lpft_s0] id_val=0.6901 agree=1.00000  id_test=0.6655 agree=1.00000  val=0.6447 agree=1.00000  test=0.5776 agree=1.00000
+[export lpft_s1] id_val=0.6879 agree=1.00000  id_test=0.6658 agree=1.00000  val=0.6502 agree=1.00000  test=0.5806 agree=1.00000
+[export lpft_s2] id_val=0.6903 agree=1.00000  id_test=0.6687 agree=1.00000  val=0.6528 agree=1.00000  test=0.5841 agree=1.00000
+[export wise_lp_s0_a0.00] id_val=0.4972 agree=1.00000  id_test=0.4814 agree=1.00000  val=0.4891 agree=1.00000  test=0.4325 agree=1.00000
+[export wise_lp_s0_a0.20] id_val=0.5806 agree=1.00000  id_test=0.5515 agree=1.00000  val=0.5674 agree=1.00000  test=0.5128 agree=1.00000
+[export wise_lp_s0_a0.40] id_val=0.6376 agree=1.00000  id_test=0.6077 agree=1.00000  val=0.6167 agree=1.00000  test=0.5599 agree=1.00000
+[export wise_lp_s0_a0.50] id_val=0.6588 agree=1.00000  id_test=0.6304 agree=1.00000  val=0.6339 agree=1.00000  test=0.5752 agree=1.00000
+[export wise_lp_s0_a0.60] id_val=0.6747 agree=1.00000  id_test=0.6490 agree=1.00000  val=0.6474 agree=1.00000  test=0.5847 agree=1.00000
+exists wise_lp_s0_a0.80
+[export wise_lp_s0_a1.00] id_val=0.6901 agree=1.00000  id_test=0.6655 agree=1.00000  val=0.6447 agree=1.00000  test=0.5776 agree=1.00000
+[export wise_lp_s1_a0.00] id_val=0.4972 agree=1.00000  id_test=0.4814 agree=1.00000  val=0.4891 agree=1.00000  test=0.4325 agree=1.00000
+[export wise_lp_s1_a0.20] id_val=0.5831 agree=1.00000  id_test=0.5522 agree=1.00000  val=0.5675 agree=1.00000  test=0.5124 agree=1.00000
+[export wise_lp_s1_a0.40] id_val=0.6416 agree=1.00000  id_test=0.6110 agree=1.00000  val=0.6158 agree=1.00000  test=0.5621 agree=1.00000
+[export wise_lp_s1_a0.50] id_val=0.6604 agree=1.00000  id_test=0.6346 agree=1.00000  val=0.6353 agree=1.00000  test=0.5782 agree=1.00000
+[export wise_lp_s1_a0.60] id_val=0.6776 agree=1.00000  id_test=0.6500 agree=1.00000  val=0.6476 agree=1.00000  test=0.5910 agree=1.00000
+[export wise_lp_s1_a0.80] id_val=0.6932 agree=1.00000  id_test=0.6665 agree=1.00000  val=0.6575 agree=1.00000  test=0.5950 agree=1.00000
+[export wise_lp_s1_a1.00] id_val=0.6879 agree=1.00000  id_test=0.6658 agree=1.00000  val=0.6502 agree=1.00000  test=0.5806 agree=1.00000
+[export wise_lp_s2_a0.00] id_val=0.4972 agree=1.00000  id_test=0.4814 agree=1.00000  val=0.4891 agree=1.00000  test=0.4325 agree=1.00000
+[export wise_lp_s2_a0.20] id_val=0.5809 agree=1.00000  id_test=0.5510 agree=1.00000  val=0.5655 agree=1.00000  test=0.5126 agree=1.00000
+[export wise_lp_s2_a0.40] id_val=0.6404 agree=1.00000  id_test=0.6112 agree=1.00000  val=0.6173 agree=1.00000  test=0.5602 agree=1.00000
+[export wise_lp_s2_a0.50] id_val=0.6601 agree=1.00000  id_test=0.6317 agree=1.00000  val=0.6362 agree=1.00000  test=0.5765 agree=1.00000
+[export wise_lp_s2_a0.60] id_val=0.6780 agree=1.00000  id_test=0.6487 agree=1.00000  val=0.6485 agree=1.00000  test=0.5876 agree=1.00000
+[export wise_lp_s2_a0.80] id_val=0.6929 agree=1.00000  id_test=0.6662 agree=1.00000  val=0.6620 agree=1.00000  test=0.5947 agree=1.00000
+[export wise_lp_s2_a1.00] id_val=0.6903 agree=1.00000  id_test=0.6687 agree=1.00000  val=0.6528 agree=1.00000  test=0.5841 agree=1.00000
+[export wise_zs_s0_a0.00] id_val=0.2026 agree=1.00000  id_test=0.2109 agree=1.00000  val=0.2251 agree=1.00000  test=0.2345 agree=1.00000
+[export wise_zs_s0_a0.20] id_val=0.3933 agree=1.00000  id_test=0.3932 agree=1.00000  val=0.4186 agree=1.00000  test=0.3909 agree=1.00000
+[export wise_zs_s0_a0.40] id_val=0.5710 agree=1.00000  id_test=0.5569 agree=1.00000  val=0.5705 agree=1.00000  test=0.5280 agree=1.00000
+[export wise_zs_s0_a0.50] id_val=0.6309 agree=1.00000  id_test=0.6067 agree=1.00000  val=0.6170 agree=1.00000  test=0.5689 agree=1.00000
+[export wise_zs_s0_a0.60] id_val=0.6660 agree=1.00000  id_test=0.6388 agree=1.00000  val=0.6471 agree=1.00000  test=0.5938 agree=1.00000
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+exists ft_rand_lr1e-04_s0
+exists ft_rand_lr1e-05_s0
+exists ft_rand_s0
+exists ft_rand_s1
+exists ft_rand_s2
+exists ft_zs_lr1e-04_s0
+exists ft_zs_lr1e-05_s0
+exists ft_zs_s0
+exists ft_zs_s1
+exists ft_zs_s2
+exists linprobe
+exists lpft_lr1e-04_s0
+exists lpft_lr1e-05_s0
+exists lpft_lr3e-06_s0
+exists lpft_s0
+exists lpft_s1
+exists lpft_s2
+exists zeroshot
+exists wise_lp_s0_a0.00
+exists wise_lp_s0_a0.20
+exists wise_lp_s0_a0.40
+exists wise_lp_s0_a0.50
+exists wise_lp_s0_a0.60
+exists wise_lp_s0_a0.80
+exists wise_lp_s0_a1.00
+exists wise_lp_s1_a0.00
+exists wise_lp_s1_a0.20
+exists wise_lp_s1_a0.40
+exists wise_lp_s1_a0.50
+exists wise_lp_s1_a0.60
+exists wise_lp_s1_a0.80
+exists wise_lp_s1_a1.00
+exists wise_lp_s2_a0.00
+exists wise_lp_s2_a0.20
+exists wise_lp_s2_a0.40
+exists wise_lp_s2_a0.50
+exists wise_lp_s2_a0.60
+exists wise_lp_s2_a0.80
+exists wise_lp_s2_a1.00
+exists wise_zs_s0_a0.00
+exists wise_zs_s0_a0.20
+exists wise_zs_s0_a0.40
+exists wise_zs_s0_a0.50
+exists wise_zs_s0_a0.60
+[export wise_zs_s0_a0.80] id_val=0.6989 agree=1.00000  id_test=0.6705 agree=1.00000  val=0.6721 agree=1.00000  test=0.6079 agree=1.00000
+[export wise_zs_s0_a1.00] copied from ft_zs_s0
+[export wise_zs_s1_a0.00] copied from zeroshot
+[export wise_zs_s1_a0.20] id_val=0.3927 agree=1.00000  id_test=0.3923 agree=1.00000  val=0.4132 agree=1.00000  test=0.3894 agree=1.00000
+[export wise_zs_s1_a0.40] id_val=0.5766 agree=1.00000  id_test=0.5616 agree=1.00000  val=0.5736 agree=1.00000  test=0.5264 agree=1.00000
+[export wise_zs_s1_a0.50] id_val=0.6323 agree=1.00000  id_test=0.6126 agree=1.00000  val=0.6189 agree=1.00000  test=0.5679 agree=1.00000
+[export wise_zs_s1_a0.60] id_val=0.6670 agree=1.00000  id_test=0.6456 agree=1.00000  val=0.6487 agree=1.00000  test=0.5911 agree=1.00000
+[export wise_zs_s1_a0.80] id_val=0.6987 agree=1.00000  id_test=0.6759 agree=1.00000  val=0.6719 agree=1.00000  test=0.6060 agree=1.00000
+[export wise_zs_s1_a1.00] copied from ft_zs_s1
+[export wise_zs_s2_a0.00] copied from zeroshot
+[export wise_zs_s2_a0.20] id_val=0.3866 agree=1.00000  id_test=0.3870 agree=1.00000  val=0.4091 agree=1.00000  test=0.3863 agree=1.00000
+[export wise_zs_s2_a0.40] id_val=0.5702 agree=1.00000  id_test=0.5539 agree=1.00000  val=0.5695 agree=1.00000  test=0.5270 agree=1.00000
+[export wise_zs_s2_a0.50] id_val=0.6316 agree=1.00000  id_test=0.6070 agree=1.00000  val=0.6184 agree=1.00000  test=0.5679 agree=1.00000
+[export wise_zs_s2_a0.60] id_val=0.6688 agree=1.00000  id_test=0.6453 agree=1.00000  val=0.6490 agree=1.00000  test=0.5915 agree=1.00000
+[export wise_zs_s2_a0.80] id_val=0.6971 agree=1.00000  id_test=0.6771 agree=1.00000  val=0.6743 agree=1.00000  test=0.6061 agree=1.00000
+[export wise_zs_s2_a1.00] copied from ft_zs_s2

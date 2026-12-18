@@ -1,0 +1,17 @@
+﻿ft_zs_s0: n_train=20000 bs=16 accum=8 eff_bs=128 epochs=1 lr=3e-05 wd=0.1 warmup=300
+ft_zs_s0 ep0 it0/1250 loss=2.8221 14s
+ft_zs_s0 ep0 it100/1250 loss=3.0135 24s
+ft_zs_s0 ep0 it200/1250 loss=2.9063 33s
+ft_zs_s0 ep0 it300/1250 loss=2.8068 41s
+ft_zs_s0 ep0 it400/1250 loss=2.7260 50s
+ft_zs_s0 ep0 it500/1250 loss=2.6345 58s
+ft_zs_s0 ep0 it600/1250 loss=2.5774 67s
+ft_zs_s0 ep0 it700/1250 loss=2.5176 75s
+ft_zs_s0 ep0 it800/1250 loss=2.4632 84s
+ft_zs_s0 ep0 it900/1250 loss=2.4225 92s
+ft_zs_s0 ep0 it1000/1250 loss=2.3915 101s
+ft_zs_s0 ep0 it1100/1250 loss=2.3506 109s
+ft_zs_s0 ep0 it1200/1250 loss=2.3259 118s
+ft_zs_s0 epoch 0 train time 122s  peak VRAM 2.99 GiB
+ft_zs_s0 epoch 0: id_val acc=0.4675
+[ft_zs_s0] id_val=0.4675  id_test=0.4699  val=0.4897  test=0.4470

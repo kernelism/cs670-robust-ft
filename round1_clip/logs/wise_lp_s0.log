@@ -1,0 +1,8 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[verify] alpha=0.0: agreement with linprobe on id_val = 1.000000 (acc 0.4972 vs 0.4972)
+[verify] alpha=1.0: agreement with lpft_s0 on id_val = 1.000000 (acc 0.6901 vs 0.6901)
+[wise_lp_s0_a0.20] id_val=0.5806  id_test=0.5515  val=0.5674  test=0.5128
+[wise_lp_s0_a0.40] id_val=0.6376  id_test=0.6077  val=0.6167  test=0.5599
+[wise_lp_s0_a0.50] id_val=0.6588  id_test=0.6304  val=0.6339  test=0.5752
+[wise_lp_s0_a0.60] id_val=0.6747  id_test=0.6490  val=0.6474  test=0.5847
+[wise_lp_s0_a0.80] id_val=0.6902  id_test=0.6679  val=0.6553  test=0.5907

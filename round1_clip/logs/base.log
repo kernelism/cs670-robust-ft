@@ -1,0 +1,9 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[zeroshot] id_val=0.2026  id_test=0.2109  val=0.2251  test=0.2345
+  LP wd=0  id_val acc=0.4939
+  LP wd=1e-07  id_val acc=0.4965
+  LP wd=1e-06  id_val acc=0.4914
+  LP wd=1e-05  id_val acc=0.4475
+  LP wd=0.0001  id_val acc=0.3474
+LP: chose wd=1e-07 (id_val 0.4965)
+[linprobe] id_val=0.4972  id_test=0.4814  val=0.4891  test=0.4325

@@ -1,0 +1,6 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[wise_zs_s1_a0.20] id_val=0.3927  id_test=0.3923  val=0.4132  test=0.3894
+[wise_zs_s1_a0.40] id_val=0.5766  id_test=0.5616  val=0.5736  test=0.5264
+[wise_zs_s1_a0.50] id_val=0.6323  id_test=0.6126  val=0.6189  test=0.5679
+[wise_zs_s1_a0.60] id_val=0.6670  id_test=0.6456  val=0.6487  test=0.5911
+[wise_zs_s1_a0.80] id_val=0.6987  id_test=0.6759  val=0.6719  test=0.6060

@@ -1,0 +1,129 @@
+﻿     family  alpha alpha_chosen_on  n_seeds  id_test  id_test_std  ood_test  ood_test_std  ood_worst_region  ood_worst_region_std  ood_worst_year  ood_worst_year_std  id_val  id_val_std  ood_val  ood_val_std         seed0_run  ood_ci_lo  ood_ci_hi  wr_ci_lo  wr_ci_hi worst_region_name  id_ci_lo  id_ci_hi
+0  zeroshot    NaN                        1    21.09          NaN     23.45           NaN             18.13                   NaN           22.00                 NaN   20.26         NaN    22.51          NaN          zeroshot      22.83      24.01     17.07     19.20              Asia     20.34     21.88
+1  linprobe    NaN                        1    48.14          NaN     43.25           NaN             29.85                   NaN           40.40                 NaN   49.72         NaN    48.91          NaN          linprobe      42.59      43.83     28.19     31.55            Africa     47.23     49.08
+2     ft_zs    NaN                        3    67.50         0.16     59.52          0.22             37.52                  1.21           54.75                0.24   69.90        0.28    66.57         0.30          ft_zs_s0      58.69      59.93     36.67     40.38            Africa     66.43     68.11
+3      lpft    NaN                        3    66.67         0.17     58.07          0.33             36.64                  1.07           53.46                0.59   68.94        0.13    64.93         0.41           lpft_s0      57.14      58.35     34.55     38.18            Africa     65.67     67.43
+4   wise_zs    1.0          ID val        3    67.50         0.16     59.52          0.22             37.52                  1.21           54.75                0.24   69.90        0.28    66.57         0.30  wise_zs_s0_a1.00      58.69      59.93     36.67     40.38            Africa     66.43     68.11
+5   wise_zs    0.8         OOD val        3    67.45         0.35     60.67          0.11             38.21                  1.14           56.24                0.42   69.82        0.10    67.28         0.13  wise_zs_s0_a0.80      60.17      61.45     37.33     41.26            Africa     66.18     67.91
+6   wise_lp    0.8          ID val        3    66.69         0.09     59.35          0.24             37.88                  0.77           54.85                0.44   69.21        0.17    65.83         0.34  wise_lp_s0_a0.80      58.42      59.68     35.17     38.95            Africa     65.88     67.63
+7   wise_lp    0.8         OOD val        3    66.69         0.09     59.35          0.24             37.88                  0.77           54.85                0.44   69.21        0.17    65.83         0.34  wise_lp_s0_a0.80      58.42      59.68     35.17     38.95            Africa     65.88     67.63
+8   ft_rand    NaN                        1    65.70          NaN     57.42           NaN             36.10                   NaN           51.89                 NaN   66.38         NaN    65.10          NaN        ft_rand_s0      56.79      58.06     34.32     38.10            Africa     64.86     66.53
+     family  alpha  sur_acc_africa  sur_acc_elsewhere  sur_to_pow_africa  africa_acc_excl_sur  nonafrica_acc
+0  zeroshot    NaN            42.8               59.5                0.0                 16.6           23.4
+1  linprobe    NaN            11.5               32.2               53.7                 36.4           45.0
+2     ft_zs    NaN            10.4               41.7               43.3                 47.2           62.4
+3      lpft    NaN            11.5               40.8               45.0                 45.6           60.9
+4   wise_lp    0.8            12.1               44.9               48.9                 47.1           62.2
+5   wise_zs    0.8            11.4               45.3               43.5                 47.7           63.6
+                       class  n_africa  ft_acc_africa  ft_acc_other_regions  drop  lost_correct  zeroshot_acc_africa
+28                smokestack        13           12.8                  65.2  52.4           6.8                  0.0
+35  water treatment facility        12           25.0                  75.4  50.4           6.0                 58.3
+5                       barn        18            5.6                  55.5  50.0           9.0                  0.0
+32             swimming pool       153           18.7                  66.1  47.3          72.4                  0.0
+15   impoverished settlement        25           53.3                  94.3  41.0          10.2                 64.0
+31              surface mine        21           44.4                  81.0  36.6           7.7                 33.3
+12               gas station        11           24.2                  56.0  31.8           3.5                  0.0
+27   single-unit residential       680           10.4                  41.7  31.4         213.2                 42.8
+26                    runway        55           67.9                  93.2  25.3          13.9                 23.6
+23                      port        35           61.0                  85.1  24.2           8.5                 88.6
+24                    prison        23           24.6                  47.9  23.3           5.4                  4.3
+14                  hospital        39           12.8                  33.4  20.6           8.0                  0.0
+                      true                predicted  count_mean_per_seed
+0  single-unit residential         place of worship           294.666667
+1  single-unit residential   multi-unit residential           129.666667
+2   multi-unit residential         place of worship            71.000000
+3            swimming pool  single-unit residential            62.666667
+4  single-unit residential  educational institution            23.666667
+5   multi-unit residential  educational institution            22.333333
+6  single-unit residential        military facility            21.000000
+7   multi-unit residential           police station            20.333333
+8            swimming pool  educational institution            19.666667
+9         place of worship        military facility            17.666667
+{
+ "alpha_pick": {
+  "wise_zs": {
+   "id_val": 1.0,
+   "ood_val": 0.8
+  },
+  "wise_lp": {
+   "id_val": 0.8,
+   "ood_val": 0.8
+  }
+ },
+ "africa": {
+  "train_region_share_pct": {
+   "Europe": 45.3,
+   "Americas": 27.29,
+   "Asia": 23.17,
+   "Oceania": 2.13,
+   "Africa": 2.06,
+   "Other": 0.05
+  },
+  "ood_test_region_share_pct": {
+   "Americas": 36.29,
+   "Europe": 26.5,
+   "Asia": 22.45,
+   "Africa": 11.73,
+   "Oceania": 3.01,
+   "Other": 0.02
+  },
+  "train_africa_n": 1582,
+  "ood_test_africa_n": 2593,
+  "train_africa_by_year": {
+   "2002": 72,
+   "2003": 17,
+   "2004": 23,
+   "2005": 7,
+   "2006": 83,
+   "2007": 27,
+   "2008": 9,
+   "2009": 33,
+   "2010": 212,
+   "2011": 628,
+   "2012": 471
+  },
+  "train_africa_top_classes_pct": {
+   "place of worship": 36.3,
+   "military facility": 7.0,
+   "crop field": 6.2,
+   "dam": 4.7,
+   "single-unit residential": 3.4,
+   "tower": 2.8
+  },
+  "ood_test_africa_top_classes_pct": {
+   "single-unit residential": 26.2,
+   "multi-unit residential": 10.6,
+   "place of worship": 7.6,
+   "military facility": 6.4,
+   "swimming pool": 5.9,
+   "crop field": 4.7
+  },
+  "train_all_top_classes_pct": {
+   "recreational facility": 8.2,
+   "crop field": 6.2,
+   "place of worship": 5.7,
+   "parking lot or garage": 4.6,
+   "military facility": 3.4,
+   "educational institution": 3.0
+  },
+  "n_sur_africa_test": 680,
+  "ft_africa_errors_per_seed": 1620.0,
+  "train_n_by_year": {
+   "2002": 1455,
+   "2003": 1985,
+   "2004": 1545,
+   "2005": 2207,
+   "2006": 2765,
+   "2007": 1338,
+   "2008": 1975,
+   "2009": 6454,
+   "2010": 16498,
+   "2011": 19237,
+   "2012": 21404
+  },
+  "ood_africa_share_by_year_pct": {
+   "2016": 7.1,
+   "2017": 23.8
+  }
+ }
+}

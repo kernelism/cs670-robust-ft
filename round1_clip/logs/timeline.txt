@@ -1,0 +1,35 @@
+2026-12-02 19:56:53 START base --data ../data --out ../out --workers 4
+2026-12-02 20:06:08 END   base --data ../data --out ../out --workers 4 (554s)
+2026-12-02 20:06:08 START ft --init zeroshot --seed 0 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-02 20:45:47 END   ft --init zeroshot --seed 0 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2379s)
+2026-12-02 20:45:47 START ft --init lp --seed 0 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-02 21:24:34 END   ft --init lp --seed 0 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2327s)
+2026-12-02 21:24:34 START wise --init zeroshot --seed 0 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --verify_endpoints --data ../data --out ../out --workers 4
+2026-12-02 21:36:19 END   wise --init zeroshot --seed 0 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --verify_endpoints --data ../data --out ../out --workers 4 (705s)
+2026-12-02 21:36:19 START wise --init lp --seed 0 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --verify_endpoints --data ../data --out ../out --workers 4
+2026-12-02 21:48:03 END   wise --init lp --seed 0 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --verify_endpoints --data ../data --out ../out --workers 4 (704s)
+2026-12-02 21:48:03 START ft --init zeroshot --seed 1 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-02 22:26:45 END   ft --init zeroshot --seed 1 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2322s)
+2026-12-02 22:26:45 START ft --init lp --seed 1 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-02 23:05:28 END   ft --init lp --seed 1 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2323s)
+2026-12-02 23:05:28 START wise --init zeroshot --seed 1 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4
+2026-12-02 23:16:24 END   wise --init zeroshot --seed 1 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4 (656s)
+2026-12-02 23:16:24 START wise --init lp --seed 1 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4
+2026-12-02 23:27:23 END   wise --init lp --seed 1 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4 (659s)
+2026-12-02 23:27:23 START ft --init zeroshot --seed 2 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-03 00:08:20 END   ft --init zeroshot --seed 2 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2457s)
+2026-12-03 00:08:20 START ft --init lp --seed 2 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-03 00:50:02 END   ft --init lp --seed 2 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2501s)
+2026-12-03 00:50:02 START wise --init zeroshot --seed 2 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4
+2026-12-03 01:01:39 END   wise --init zeroshot --seed 2 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4 (697s)
+2026-12-03 01:01:39 START wise --init lp --seed 2 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4
+2026-12-03 01:14:09 END   wise --init lp --seed 2 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --data ../data --out ../out --workers 4 (750s)
+2026-12-03 01:14:09 START analyze --out ../out
+2026-12-03 01:14:18 END   analyze --out ../out (9s)
+2026-12-03 01:14:18 START crosscheck --data ../data --out ../out --runs zeroshot linprobe ft_zs_s0 lpft_s0 wise_zs_s0_a0.50 wise_lp_s0_a0.50
+2026-12-03 01:14:24 END   crosscheck --data ../data --out ../out --runs zeroshot linprobe ft_zs_s0 lpft_s0 wise_zs_s0_a0.50 wise_lp_s0_a0.50 (6s)
+2026-12-03 01:14:24 START ft --init random --seed 0 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-03 01:56:05 END   ft --init random --seed 0 --bs 16 --accum 8 --epochs 5 --lr 3e-5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2501s)
+2026-12-03 01:56:05 START analyze --out ../out
+2026-12-03 01:56:17 END   analyze --out ../out (12s)
+ALL DONE

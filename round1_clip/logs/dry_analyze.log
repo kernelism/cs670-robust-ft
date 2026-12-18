@@ -1,0 +1,31 @@
+﻿# CLIP ViT-B/16 on FMoW-WILDS: results
+
+All numbers are accuracy (%) from per-example predictions.
+
+## Main table (mean over seeds where available)
+
+| Method | seeds | ID test | OOD test | OOD worst-region | OOD worst-year |
+|---|---|---|---|---|---|
+| ft_zs | 1 | 47.0 | 44.7 | 28.8 | 40.1 |
+| linprobe | 1 | 45.7 | 42.0 | 29.0 | 38.8 |
+| wise_zs(a=1.0,IDval) | 1 | 47.0 | 44.7 | 28.8 | 40.1 |
+| zeroshot | 1 | 21.1 | 23.4 | 18.1 | 22.0 |
+
+## WiSE-FT: alpha chosen on validation
+
+| start | alpha picked on | alpha | ID test | OOD test | worst-region |
+|---|---|---|---|---|---|
+| zs | id_val | 1.00 | 47.0 | 44.7 | 28.8 |
+| zs | ood_val | 1.00 | 47.0 | 44.7 | 28.8 |
+
+## Bootstrap 95% CIs (OOD test)
+
+| run | OOD acc | CI | worst-region | CI |
+|---|---|---|---|---|
+| ft_zs_s0 | 44.7 | [44.0, 45.3] | 28.8 | [27.1, 30.5] |
+| linprobe | 42.0 | [41.4, 42.6] | 29.0 | [27.2, 30.7] |
+| zeroshot | 23.4 | [22.8, 24.0] | 18.1 | [17.1, 19.2] |
+| wise_zs_s0_a1.00 | 44.7 | [44.0, 45.3] | 28.8 | [27.1, 30.5] |
+
+Figures: wise_curve.png, by_year_region.png, id_by_year.png. Tables: by_region.csv, by_year.csv, class_drop_worst_region.csv, top_confusions_worst_region.csv.
+

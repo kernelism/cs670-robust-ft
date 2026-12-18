@@ -1,0 +1,11 @@
+true,predicted,count_mean_per_seed
+single-unit residential,place of worship,294.6666666666667
+single-unit residential,multi-unit residential,129.66666666666666
+multi-unit residential,place of worship,71.0
+swimming pool,single-unit residential,62.666666666666664
+single-unit residential,educational institution,23.666666666666668
+multi-unit residential,educational institution,22.333333333333332
+single-unit residential,military facility,21.0
+multi-unit residential,police station,20.333333333333332
+swimming pool,educational institution,19.666666666666668
+place of worship,military facility,17.666666666666668

@@ -1,0 +1,102 @@
+{
+ "alpha_pick": {
+  "wise_zs": {
+   "id_val": 1.0,
+   "ood_val": 0.8
+  },
+  "wise_lp": {
+   "id_val": 0.8,
+   "ood_val": 0.8
+  }
+ },
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "alphas": [
+  0.0,
+  0.2,
+  0.4,
+  0.5,
+  0.6,
+  0.8,
+  1.0
+ ],
+ "africa": {
+  "train_region_share_pct": {
+   "Europe": 45.3,
+   "Americas": 27.29,
+   "Asia": 23.17,
+   "Oceania": 2.13,
+   "Africa": 2.06,
+   "Other": 0.05
+  },
+  "ood_test_region_share_pct": {
+   "Americas": 36.29,
+   "Europe": 26.5,
+   "Asia": 22.45,
+   "Africa": 11.73,
+   "Oceania": 3.01,
+   "Other": 0.02
+  },
+  "train_africa_n": 1582,
+  "ood_test_africa_n": 2593,
+  "train_africa_by_year": {
+   "2002": 72,
+   "2003": 17,
+   "2004": 23,
+   "2005": 7,
+   "2006": 83,
+   "2007": 27,
+   "2008": 9,
+   "2009": 33,
+   "2010": 212,
+   "2011": 628,
+   "2012": 471
+  },
+  "train_africa_top_classes_pct": {
+   "place of worship": 36.3,
+   "military facility": 7.0,
+   "crop field": 6.2,
+   "dam": 4.7,
+   "single-unit residential": 3.4,
+   "tower": 2.8
+  },
+  "ood_test_africa_top_classes_pct": {
+   "single-unit residential": 26.2,
+   "multi-unit residential": 10.6,
+   "place of worship": 7.6,
+   "military facility": 6.4,
+   "swimming pool": 5.9,
+   "crop field": 4.7
+  },
+  "train_all_top_classes_pct": {
+   "recreational facility": 8.2,
+   "crop field": 6.2,
+   "place of worship": 5.7,
+   "parking lot or garage": 4.6,
+   "military facility": 3.4,
+   "educational institution": 3.0
+  },
+  "n_sur_africa_test": 680,
+  "ft_africa_errors_per_seed": 1620.0,
+  "train_n_by_year": {
+   "2002": 1455,
+   "2003": 1985,
+   "2004": 1545,
+   "2005": 2207,
+   "2006": 2765,
+   "2007": 1338,
+   "2008": 1975,
+   "2009": 6454,
+   "2010": 16498,
+   "2011": 19237,
+   "2012": 21404
+  },
+  "ood_africa_share_by_year_pct": {
+   "2016": 7.1,
+   "2017": 23.8
+  }
+ }
+}

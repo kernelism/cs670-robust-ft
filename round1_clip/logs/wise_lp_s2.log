@@ -1,0 +1,5 @@
+[wise_lp_s2_a0.20] id_val=0.5809  id_test=0.5510  val=0.5655  test=0.5126
+[wise_lp_s2_a0.40] id_val=0.6404  id_test=0.6112  val=0.6173  test=0.5602
+[wise_lp_s2_a0.50] id_val=0.6601  id_test=0.6317  val=0.6362  test=0.5765
+[wise_lp_s2_a0.60] id_val=0.6780  id_test=0.6487  val=0.6485  test=0.5876
+[wise_lp_s2_a0.80] id_val=0.6929  id_test=0.6662  val=0.6620  test=0.5947

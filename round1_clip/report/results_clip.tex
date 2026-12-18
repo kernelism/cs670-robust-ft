@@ -1,0 +1,173 @@
+﻿% ---------------------------------------------------------------------------
+% CLIP half of the results (Parthav). Drops into the CVPR template.
+% Needs \usepackage{booktabs,graphicx} (both are in the CVPR template preamble).
+% Every number below is computed from per-example predictions on FMoW-WILDS by
+% clip_fmow/clip_fmow.py and report/make_report_assets.py (see report/*.csv).
+% ---------------------------------------------------------------------------
+
+\section{Results: CLIP ViT-B/16}
+\label{sec:clip-results}
+
+\paragraph{Setup.}
+OpenAI CLIP ViT-B/16 (\texttt{open\_clip}, QuickGELU) on the official FMoW-WILDS splits
+(train 76{,}863; ID val 11{,}483; ID test 11{,}327; OOD val 19{,}915; OOD test 22{,}108).
+Zero-shot uses 62 class names $\times$ 5 satellite prompt templates.
+The linear probe (LP) is L-BFGS logistic regression on frozen, $\ell_2$-normalised features of the full train split, with weight decay chosen on ID val.
+FT and LP-FT fine-tune the whole image encoder and head with AdamW (lr $3{\times}10^{-5}$, wd 0.1, 300 warm-up steps, cosine decay, effective batch 128, 5 epochs, last epoch kept).
+FT starts from the zero-shot head (the WiSE-FT convention) and LP-FT starts from the LP head.
+WiSE-FT interpolates encoder \emph{and} head between the start point and the fine-tuned endpoint for
+$\alpha\in\{0,.2,.4,.5,.6,.8,1\}$, from both the zero-shot start (ZS) and the LP start (the CLIP-with-LP-start variant that matches our DINOv2 setup).
+$\alpha$ is chosen on ID val; the OOD-val choice is reported separately.
+Nothing is tuned on either test split.
+Worst-region accuracy excludes ``Other'', as in the WILDS evaluator; our metrics agree with \texttt{dataset.eval()} to within $3{\times}10^{-8}$.
+FT, LP-FT and WiSE-FT use 3 seeds (0--2).
+Zero-shot and LP are deterministic.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+Method & ID test & OOD test (avg) & OOD worst-region & OOD worst-year \\
+\midrule
+Zero-shot                         & 21.1 \;[20.3, 21.9] & 23.4 \;[22.8, 24.0] & 18.1 \;[17.1, 19.2]$^\dagger$ & 22.0 \\
+Linear probe                      & 48.1 \;[47.2, 49.1] & 43.2 \;[42.6, 43.8] & 29.8 \;[28.2, 31.5] & 40.4 \\
+FT (zero-shot head)               & \textbf{67.5}{\scriptsize$\pm$0.2} [66.4, 68.1] & 59.5{\scriptsize$\pm$0.2} [58.7, 59.9] & 37.5{\scriptsize$\pm$1.2} [36.7, 40.4] & 54.8{\scriptsize$\pm$0.2} \\
+LP-FT                             & 66.7{\scriptsize$\pm$0.2} [65.7, 67.4] & 58.1{\scriptsize$\pm$0.3} [57.1, 58.3] & 36.6{\scriptsize$\pm$1.1} [34.6, 38.2] & 53.5{\scriptsize$\pm$0.6} \\
+WiSE-FT, ZS start, $\alpha$=1.0 (ID val)  & \textbf{67.5}{\scriptsize$\pm$0.2} [66.4, 68.1] & 59.5{\scriptsize$\pm$0.2} [58.7, 59.9] & 37.5{\scriptsize$\pm$1.2} [36.7, 40.4] & 54.8{\scriptsize$\pm$0.2} \\
+WiSE-FT, LP start, $\alpha$=0.8 (ID val)  & 66.7{\scriptsize$\pm$0.1} [65.9, 67.6] & 59.3{\scriptsize$\pm$0.2} [58.4, 59.7] & 37.9{\scriptsize$\pm$0.8} [35.2, 39.0] & 54.9{\scriptsize$\pm$0.4} \\
+\midrule
+\multicolumn{5}{l}{\emph{$\alpha$ chosen on OOD val (reported separately, not our headline protocol)}}\\
+WiSE-FT, ZS start, $\alpha$=0.8 (OOD val) & 67.4{\scriptsize$\pm$0.3} [66.2, 67.9] & \textbf{60.7}{\scriptsize$\pm$0.1} [60.2, 61.4] & \textbf{38.2}{\scriptsize$\pm$1.1} [37.3, 41.3] & \textbf{56.2}{\scriptsize$\pm$0.4} \\
+WiSE-FT, LP start, $\alpha$=0.8 (OOD val) & \multicolumn{4}{c}{same $\alpha$ as ID val (row above)} \\
+\midrule
+\multicolumn{5}{l}{\emph{Extra FT variant, 1 seed}}\\
+FT (random head, seed 0)          & 65.7 \;[64.9, 66.5] & 57.4 \;[56.8, 58.1] & 36.1 \;[34.3, 38.1] & 51.9 \\
+\bottomrule
+\end{tabular}
+\caption{CLIP ViT-B/16 on FMoW-WILDS, accuracy (\%).
+For 3-seed methods: mean$\pm$std over seeds.
+Brackets: 95\% bootstrap CI over test images for seed 0 (1{,}000 resamples, stratified by region), so the CI reflects test-set sampling noise, not seed noise.
+The worst region is Africa for every trained method.
+$^\dagger$For zero-shot the worst region is Asia.
+The worst year is 2017 for every method.}
+\label{tab:clip-main}
+\end{table*}
+
+\paragraph{Main results (\cref{tab:clip-main}).}
+Zero-shot CLIP is weak on satellite imagery (21.1\% ID).
+A linear probe on frozen features more than doubles that (48.1\%), and full fine-tuning adds another 19 points ID (67.5\%).
+FT has a clear ID$\to$OOD gap: $-8.0$ points on average and $-30.0$ points to the worst region.
+Our zero-shot, LP and FT ID accuracies are within 1 point of the published CLIP ViT-B/16 numbers (20.4 / 48.2 / 68.5 in FLYP~\cite{goyal2023flyp}); see Limitations for the gaps.
+\textbf{LP-FT does not beat FT here.}
+It is 0.8 points lower ID and 1.4 points lower OOD-average, both larger than the seed std, while worst-region differs by 0.9 points, inside the seed noise ($\pm$1.1--1.2).
+
+\paragraph{WiSE-FT (\cref{fig:clip-wise}).}
+Both interpolation paths are concave: OOD accuracy at intermediate $\alpha$ is at or above the line between the endpoints.
+From the \emph{LP start}, the ID-val rule picks $\alpha{=}0.8$.
+Compared with its LP-FT endpoint, this keeps ID accuracy unchanged (66.7 vs.\ 66.7) and improves OOD-average by $+1.3$ and worst-region by $+1.2$.
+From the \emph{zero-shot start}, ID val is maximised at $\alpha{=}1$ (69.90 vs.\ 69.82 at $\alpha{=}0.8$), so under our protocol WiSE-FT \emph{reduces to plain FT}.
+Selecting on OOD val instead gives $\alpha{=}0.8$: $+1.2$ OOD-average, $+0.7$ worst-region and $+1.5$ worst-year, at $-0.05$ ID.
+So the robustness gain is real but small, and whether the ZS-start version captures it depends on which validation split chooses $\alpha$.
+The worst-region curve (\cref{fig:clip-wise}c) peaks around $\alpha{=}0.6$--$0.8$ for both starts (38.5\% LP start, 38.2\% ZS start), only 0.7--1.9 points above the fine-tuned endpoints.
+No setting of $\alpha$ comes close to closing the $\approx$24-point gap between Africa and the next-worst region.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/wise_curve.pdf}
+\caption{WiSE-FT for CLIP ViT-B/16, mean$\pm$std over 3 seeds.
+(a) ID vs.\ OOD test accuracy along the interpolation path from the zero-shot start ($\alpha{=}0$ is zero-shot) and from the LP start ($\alpha{=}0$ is the linear probe); $\alpha{=}1$ is FT and LP-FT, respectively.
+(b) Zoom on $\alpha\ge0.5$ with the $\alpha$ picked on ID val ($\star$) and on OOD val ($\times$).
+(c) OOD worst-region (Africa) accuracy vs.\ $\alpha$.}
+\label{fig:clip-wise}
+\end{figure*}
+
+\subsection{Where does performance drift? (region, year, class)}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/by_region.pdf}
+\caption{Per-region accuracy, ID test (hollow) vs.\ OOD test (filled), mean over seeds.
+FT loses 3--14 points in every region except Africa, which loses 38 points.}
+\label{fig:clip-region}
+\end{figure}
+
+\paragraph{Region is the dominant axis (\cref{fig:clip-region}).}
+For FT, the ID$\to$OOD drop is $-4.1$ (Asia), $-3.4$ (Europe), $-7.1$ (Americas) and $-13.5$ (Oceania), but $-38.1$ for Africa (75.6$\to$37.5).
+Every adapted model, including WiSE-FT at any $\alpha$, has Africa as its worst region.
+Zero-shot CLIP has \emph{no} Africa deficit (23.4\% on Africa OOD vs.\ 23.4\% on the other regions).
+Its worst region is Asia, and Africa accuracy actually rises ID$\to$OOD.
+The Africa deficit therefore appears only once the model is trained on FMoW.
+(The Africa ID-test estimate rests on only 209 images; the OOD estimate rests on 2{,}593.)
+
+\paragraph{Year (\cref{fig:clip-year}).}
+Within the ID period, accuracy tracks how much training data exists for each year.
+For FT, 2002--2008 (1.3k--2.8k training images per year) sit at 51--65\%, while 2010--2012 (16k--21k per year; 83\% of training images are from 2009--2012) sit at 68--72\%.
+After 2012, FT accuracy declines with distance from the training period: 67.0 (2013), 69.1 (2014), 64.8 (2015), 61.4 (2016), 54.8 (2017).
+The steep 2016$\to$2017 step is \emph{mostly a change in region mix}.
+Africa is 7.1\% of 2016 test images but 23.8\% of 2017.
+Excluding Africa, FT goes from 63.1 to 60.4 ($-2.7$) rather than 61.4 to 54.8 ($-6.6$).
+LP-FT and WiSE-FT show the same pattern.
+Zero-shot is flat across years (13--24\%), so year-level drift is a property of the adapted models, not of CLIP's pretrained features.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/by_year.pdf}
+\caption{Accuracy by image year across ID test (2002--2012), OOD val (2013--2015) and OOD test (2016--2017), mean over seeds.}
+\label{fig:clip-year}
+\end{figure}
+
+\paragraph{Hypotheses for the drift (not established findings).}
+\emph{H1 (label shift inside Africa).}
+Measured: Africa is 2.1\% of training images but 11.7\% of OOD test.
+Its class mix also flips.
+In training, 36.3\% of Africa images are \emph{place of worship} and 3.4\% are \emph{single-unit residential}.
+In OOD test, Africa is 26.2\% single-unit residential and 7.6\% place of worship.
+We hypothesise that the adapted models learn a region-conditional prior (``African scene $\Rightarrow$ place of worship'') that breaks when the class mix shifts.
+\emph{H2 (appearance shift).}
+Residential buildings, pools and industrial sites in the newly imaged African locations may look different from the mostly European/American training examples of those classes.
+\emph{H3 (sensor/time).}
+Later imagery may differ in resolution and sensor, which would explain the mild ($\approx$2--3 point) non-Africa decline over 2016--2017.
+We did not test H2 or H3.
+
+\subsection{Failure analysis: the worst region}
+
+Africa accounts for 1{,}620 FT errors per seed on OOD test.
+The four most frequent confusions are \emph{single-unit residential}$\to$\emph{place of worship} (295 per seed), single-unit$\to$multi-unit residential (130), multi-unit residential$\to$place of worship (71) and swimming pool$\to$single-unit residential (63).
+Together they are 34\% of all Africa errors.
+\emph{Single-unit residential} is the largest Africa class (680 images).
+FT classifies it correctly 10.4\% of the time in Africa vs.\ 41.7\% elsewhere, and sends 43.3\% of African single-unit houses to place of worship.
+Classes with the largest Africa-vs.-elsewhere drop (FT, $\ge$10 Africa images) include smokestack ($-52$), water treatment facility ($-50$), barn ($-50$), swimming pool ($-47$; 153 images) and impoverished settlement ($-41$).
+Several of these have only 10--25 Africa images, so their individual drops are noisy (full table in \texttt{africa\_class\_drop\_ft.csv}).
+
+Three measurements bear on the cause:
+\begin{enumerate}
+\item \textbf{The bias appears with a frozen encoder.}
+The linear probe, which never changes CLIP's features, sends 53.7\% of African single-unit houses to place of worship.
+Zero-shot sends 0\% there and gets 42.8\% of them right, more than any trained model.
+This is consistent with H1 (a prior learned from FMoW labels) and argues against the explanation LP-FT and WiSE-FT target, namely fine-tuning distorting pretrained features: the failure is already present before any encoder update.
+That would explain why neither method fixes it.
+\item \textbf{Robust fine-tuning moves the non-Africa numbers, not Africa.}
+Single-unit residential accuracy outside Africa goes from 41.7 (FT) to 45.3 (WiSE-FT ZS, $\alpha{=}0.8$).
+In Africa it stays at 10--12\% for every method.
+\item \textbf{The house confusion is not the whole gap.}
+If African single-unit houses were classified at the non-Africa rate, FT's Africa accuracy would rise by about 8 points, to roughly 46\% (simple arithmetic on the measured rates).
+That is still 16 points below the next-worst region.
+Excluding that class, FT reaches 47.2\% on Africa vs.\ 62.4\% on the other regions.
+\end{enumerate}
+
+\paragraph{Limitations.}
+(i) \emph{No compute fallbacks were needed.} We trained on the full train split for 5 epochs with 3 seeds and the full $\alpha$ grid on one RTX 5070 Laptop GPU (8\,GB).
+(ii) The learning rate was picked per method on seed 0 using ID val, with the same grids as the DINOv2 half (FT $\{1,3,10\}{\times}10^{-5}$; LP-FT $\{0.3,1,3,10\}{\times}10^{-5}$, extended because $3{\times}10^{-5}$ sat on the edge). $3{\times}10^{-5}$ won for every method (\texttt{lr\_grid\_seed0.csv}); epochs, weight decay and augmentation are fixed.
+The published CLIP ViT-B/16 numbers in FLYP~\cite{goyal2023flyp} come from more broadly tuned recipes.
+Our zero-shot, LP and FT ID numbers match them within 1 point, and worst-region within 0.7 points for zero-shot and LP.
+Our FT worst-region is 1.7 points lower (37.5 vs.\ 39.2).
+Our LP-FT is 1.7 points lower ID and 3.8 points lower worst-region (36.6 vs.\ 40.4), beyond our seed std.
+The learning rate does not explain this: no value in our grid reaches FLYP's LP-FT numbers. The other recipe differences are untested.
+We ruled out one alternative: the LP head is not unusually large (mean row norm 89.6 vs.\ 100 for the zero-shot head).
+(iii) Three seeds give small std for average accuracy (0.1--0.3), but worst-region std is about 1 point.
+Differences in worst-region below about 2 points between FT, LP-FT and WiSE-FT are within noise.
+(iv) Bootstrap CIs are computed for seed 0 only and capture test-set sampling, not training randomness.
+(v) The $\alpha$ grid is coarse (0.1--0.2 spacing); the ID-val optimum for the zero-shot start may lie between 0.8 and 1.
+(vi) Per-class Africa numbers often rest on 10--25 images.
+(vii) FT from a random head (3 seeds) ends 1.7 points ID, 2.5 points OOD and 2.4 points worst-region below FT with the zero-shot head (65.8$\pm$0.2 / 57.1$\pm$0.5 / 35.1$\pm$1.1), which shows the value of a text-derived head init.

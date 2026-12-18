@@ -1,0 +1,7 @@
+Downloading dataset to data\fmow_v1.1...
+You can also download the dataset manually at https://wilds.stanford.edu/downloads.
+Downloading https://huggingface.co/datasets/pangwei/wilds-fmow/resolve/401e7c233898df2005ad4c680720407912f30854/fmow_v1.1.tar.gz to data\fmow_v1.1\archive.tar.gz
+Extracting data\fmow_v1.1\archive.tar.gz to data\fmow_v1.1
+
+It took 61.21 minutes to download and uncompress the dataset.
+

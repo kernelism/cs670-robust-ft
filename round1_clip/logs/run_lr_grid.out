@@ -1,0 +1,43 @@
+2026-12-04 22:28:40 START ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 01:08:24 END   ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (9585s)
+skip ../logs/lrgrid_ft_zs_s0.log (done)
+2026-12-05 01:08:25 START ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 01:50:31 END   ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2526s)
+  ft_zs lr=1e-05 id_val=0.69494
+  ft_zs lr=3e-05 id_val=0.70121
+  ft_zs lr=1e-04 id_val=0.67535
+2026-12-05 01:50:38 CHOSEN ft_zs lr=3e-05
+2026-12-05 01:50:38 START ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 02:32:37 END   ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2519s)
+2026-12-05 02:32:37 START ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 03:14:41 END   ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2524s)
+skip ../logs/lrgrid_lpft_s0.log (done)
+  lpft lr=3e-06 id_val=0.64609
+  lpft lr=1e-05 id_val=0.67892
+  lpft lr=3e-05 id_val=0.69006
+  lpft: best at upper edge, extending to 1e-04
+2026-12-05 03:14:48 START ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 03:56:47 END   ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2519s)
+  lpft lr=3e-06 id_val=0.64609
+  lpft lr=1e-05 id_val=0.67892
+  lpft lr=3e-05 id_val=0.69006
+  lpft lr=1e-04 id_val=0.67021
+2026-12-05 03:56:56 CHOSEN lpft lr=3e-05
+2026-12-05 03:56:57 START ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 04:38:58 END   ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2521s)
+skip ../logs/lrgrid_ft_rand_s0.log (done)
+2026-12-05 04:38:58 START ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 05:21:12 END   ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2534s)
+  ft_rand lr=1e-05 id_val=0.64626
+  ft_rand lr=3e-05 id_val=0.66376
+  ft_rand lr=1e-04 id_val=0.61700
+2026-12-05 05:21:18 CHOSEN ft_rand lr=3e-05
+skip ../logs/lrgrid_ft_zs_s1.log (done)
+skip ../logs/lrgrid_lpft_s1.log (done)
+2026-12-05 05:21:18 START ft --init random --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 06:03:09 END   ft --init random --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2511s)
+skip ../logs/lrgrid_ft_zs_s2.log (done)
+skip ../logs/lrgrid_lpft_s2.log (done)
+2026-12-05 06:03:10 START ft --init random --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4
+2026-12-05 06:45:03 END   ft --init random --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --data ../data --out ../out --workers 4 (2513s)
+2026-12-05 06:45:03 START export --data ../data --out ../out --workers 4

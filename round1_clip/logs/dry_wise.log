@@ -1,0 +1,15 @@
+﻿..\.venv\Scripts\python : Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to 
+enable higher rate limits and faster downloads.
+At line:1 char:360
++ ... e-Command { ..\.venv\Scripts\python -u -W ignore::UserWarning clip_fm ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Warning: You ar...ster downloads.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[verify] alpha=0.0: agreement with zeroshot on id_val = 1.000000 (acc 0.2026 vs 0.2026)
+[verify] alpha=1.0: agreement with ft_zs_s0 on id_val = 1.000000 (acc 0.4675 vs 0.4675)
+[wise_zs_s0_a0.20] id_val=0.2648  id_test=0.2695  val=0.2881  test=0.2874
+[wise_zs_s0_a0.40] id_val=0.3258  id_test=0.3324  val=0.3543  test=0.3358
+[wise_zs_s0_a0.50] id_val=0.3580  id_test=0.3620  val=0.3852  test=0.3610
+[wise_zs_s0_a0.60] id_val=0.3905  id_test=0.3948  val=0.4125  test=0.3862
+[wise_zs_s0_a0.80] id_val=0.4370  id_test=0.4421  val=0.4598  test=0.4233
