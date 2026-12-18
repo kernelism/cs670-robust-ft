@@ -1,8 +1,8 @@
 # Robust fine-tuning on FMoW-WILDS (CS670 final project)
 
-CS670 final project by Arjun Sreedar and Parthav Elangovan. We test whether robust fine-tuning methods
+CS670 final project by Arjhun Sreedar and Parthav Elangovan. We test whether robust fine-tuning methods
 (LP-FT, WiSE-FT) beat plain fine-tuning under real geographic and temporal shift on FMoW-WILDS v1.1
-(official splits, satellite images). Round 1 compares DINOv2 ViT-B/14 (Arjun) with CLIP ViT-B/16 (Parthav).
+(official splits, satellite images). Round 1 compares DINOv2 ViT-B/14 (Arjhun) with CLIP ViT-B/16 (Parthav).
 Round 2 repeats linear probe (LP), fine-tuning (FT), LP-FT and WiSE-FT on larger web- and
 satellite-pretrained backbones (DINOv3-L/16 web and SAT-493M, Satlas Swin-v2-B, CLIP-L/14, SkyCLIP-L/14,
 RemoteCLIP-L/14, plus Parthav's Prithvi-EO-2.0-100M) and evaluates with the official WILDS evaluator.
@@ -11,8 +11,8 @@ The write-up is `report/main.tex`; every number, table and figure in it is gener
 ## Layout
 | path | what |
 |---|---|
-| `rft/` | Arjun's pipeline. Round 1 (DINOv2): `data`, `models`, `features`, `linear_probe`, `finetune`, `wise`, `evaluate`, `metrics`, `analysis`, `sweep`, `cross_backbone` (DINOv2 vs CLIP tables). Round 2 (satellite backbones): `backbones_ext`, `prithvi_mae`, `zeroshot`, `fmow_prompts`, `kaggle_stages` (Kaggle session job lists), `wilds_eval` (official WILDS metrics), `satellite_report` (run selection + summary tables), `leaderboard` |
-| `round1_clip/` | Parthav's Round-1 CLIP ViT-B/16 pipeline (`clip_fmow/`), his outputs (`out/`), report material and poster; imported from github.com/Asphar0057/cs670-robust-finetuning-fmow with its history. See `round1_clip/README.md` |
+| `rft/` | Arjhun's pipeline. Round 1 (DINOv2): `data`, `models`, `features`, `linear_probe`, `finetune`, `wise`, `evaluate`, `metrics`, `analysis`, `sweep`, `cross_backbone` (DINOv2 vs CLIP tables). Round 2 (satellite backbones): `backbones_ext`, `prithvi_mae`, `zeroshot`, `fmow_prompts`, `kaggle_stages` (Kaggle session job lists), `wilds_eval` (official WILDS metrics), `satellite_report` (run selection + summary tables), `leaderboard` |
+| `round1_clip/` | Parthav's CLIP pipeline (`clip_fmow/`): Round-1 CLIP ViT-B/16 (`out/`) and his extra backbones Prithvi-EO-2.0-100M, SkyCLIP/RemoteCLIP/CLIP ViT-B/32 (`out_*/`), logs, poster and report material (`report/merged/` and `report/final_report.pdf` are earlier drafts; `report/` at the top level is the final report); imported from github.com/Asphar0057/cs670-robust-finetuning-fmow with its history. See `round1_clip/README.md` |
 | `configs/*.yaml` | per-backbone hyperparameters (micro-batch, grad checkpointing, feature normalisation, LP grid) |
 | `scripts/` | `prepare_fmow.py` (data), `kaggle_api.py` (push code, launch/download Kaggle kernels), `make_notebooks.py` (generates `notebooks/`), `smoke_backbones.py`, `benchmark.py`, `validate_wilds_eval.py` |
 | `tests/` | pytest suite (CPU, no downloads) |
@@ -74,9 +74,12 @@ The raw Round-2 outputs are the Kaggle kernels cs670-sata, cs670-satb and cs670-
 They are downloaded to `kaggle_runs/{sata,satb,satc}/` and merged into `kaggle_runs/merged_abc/outputs/`.
 `kaggle_runs/` (~4 GB) is gitignored; `results/satellite/round2_report/` holds the summaries derived from it.
 
-Parthav's extra-backbone runs (Prithvi-EO-2.0-100M, SkyCLIP/RemoteCLIP/CLIP ViT-B/32) enter the report through his
-generated files `report/gen/numbers_parthav.tex`, `rows_prithvi.tex` and `tab_rsclip.tex`, which are committed
-inputs and never regenerated here. Their code is pending import from his repo.
+Parthav's extra-backbone runs (Prithvi-EO-2.0-100M, SkyCLIP/RemoteCLIP/CLIP ViT-B/32) enter the report through
+`report/gen/numbers_parthav.tex`, `rows_prithvi.tex` and `tab_rsclip.tex`. These are written by his
+`round1_clip/report/make_merge_assets.py --gen report/gen` from his predictions in `round1_clip/out_*/preds/`
+(it needs his metadata cache; see `round1_clip/README.md`). `make_assets.py` reads them and never rewrites them.
+Re-scoring his Prithvi, SkyCLIP, RemoteCLIP and CLIP-B/32 predictions with this repo's evaluator reproduces the
+reported ID test, OOD average and worst-region numbers.
 
 ## Report
 From the repo root (needs `kaggle_runs/merged_abc/outputs` and the data in `~/data/fmow/compact`):

@@ -17,7 +17,7 @@
 \newcommand{\todo}[1]{\textcolor{red}{[#1]}}
 \input{gen/numbers.tex}
 % Parthav's runs (Prithvi, SkyCLIP-B/32, RemoteCLIP-B/32, CLIP-B/32 reference, CLIP-B logit-scale check),
-% written by his make_merge_assets.py from his per-example predictions.
+% written by round1_clip/report/make_merge_assets.py from his per-example predictions.
 \input{gen/numbers_parthav.tex}
 
 \renewcommand{\topfraction}{0.9}
@@ -35,7 +35,7 @@
 
 \title{Backbone Matters More Than the Fine-Tuning Method:\\Robust Fine-Tuning and Satellite Foundation Models on FMoW-WILDS}
 
-\author{Parthav Elangovan \qquad Arjun Sreedar\\[4pt]{\small CS 670 Final Project Report}\\{\small Code: \protect\url{https://github.com/kernelism/cs670-robust-ft}}}
+\author{Parthav Elangovan \qquad Arjhun Sreedar\\[4pt]{\small CS 670 Final Project Report}\\{\small Code: \protect\url{https://github.com/kernelism/cs670-robust-ft}}}
 
 \begin{document}
 \maketitle
@@ -129,7 +129,7 @@ Table~\ref{tab:backbones} lists the backbones. Round~1 used DINOv2 ViT-B/14 and 
 
 \textbf{Round 2 (matched recipe, one seed).} Every Round-2 run uses the same recipe, taken from Parthav's Round-1 CLIP recipe: AdamW, learning rate $3\times10^{-5}$, weight decay 0.1, 300 warm-up steps then cosine decay, effective batch 128, 5 epochs (3{,}000 steps), gradient clipping at 1.0, and the last epoch kept. Training augmentation is RandomResizedCrop (scale 0.5--1) plus horizontal flip; evaluation resizes and centre-crops. Training uses fp16 mixed precision on Kaggle T4 GPUs. Features are L2-normalised before the head, except in random-head FT (Sec.~\ref{sec:pitfall}). The LP is an L-BFGS multinomial logistic regression on L2-normalised frozen features of the full training set (300 iterations, zero init), with weight decay picked from $\{0, 10^{-7}, \dots, 10^{-4}\}$ on ID val. This LP head starts LP-FT and is the WiSE $\theta_0$ head. There is no learning-rate sweep, so every backbone gets the same budget. Each run is one seed (seed 0). Round~2 ran in Kaggle sessions on two T4 GPUs. Sessions A and B took \SessionAHours{} and \SessionBHours{} hours of wall-clock time, and Session C took \SessionCHours{} hours. In total Round~2 used \SessionsWall{} session hours, or \SessionsGpu{} GPU-hours over the two GPUs.
 
-\textbf{Round 1 (three seeds).} The two Round-1 pipelines were built separately and their recipes differ, so Round-1 numbers should not be compared with Round-2 numbers. CLIP ViT-B/16 (Parthav) used the recipe above, except bf16 precision on one laptop GPU; FT started from the zero-shot head. DINOv2 ViT-B/14 (Arjun) used the same optimiser, schedule, batch size and epochs, but kept the best epoch on ID val (the last epoch in every run), and used horizontal flips only, no feature normalisation, a logistic-regression LP on standardised features, and a learning rate picked on seed-0 ID val from $\{10^{-5}, 3\times10^{-5}, 10^{-4}\}$ for FT and $\{3\times10^{-6}, 10^{-5}, 3\times10^{-5}, 10^{-4}\}$ for LP-FT ($3\times10^{-5}$ won both). Both used seeds 0, 1 and 2 for FT, LP-FT and WiSE-FT.
+\textbf{Round 1 (three seeds).} The two Round-1 pipelines were built separately and their recipes differ, so Round-1 numbers should not be compared with Round-2 numbers. CLIP ViT-B/16 (Parthav) used the recipe above, except bf16 precision on one laptop GPU; FT started from the zero-shot head. DINOv2 ViT-B/14 (Arjhun) used the same optimiser, schedule, batch size and epochs, but kept the best epoch on ID val (the last epoch in every run), and used horizontal flips only, no feature normalisation, a logistic-regression LP on standardised features, and a learning rate picked on seed-0 ID val from $\{10^{-5}, 3\times10^{-5}, 10^{-4}\}$ for FT and $\{3\times10^{-6}, 10^{-5}, 3\times10^{-5}, 10^{-4}\}$ for LP-FT ($3\times10^{-5}$ won both). Both used seeds 0, 1 and 2 for FT, LP-FT and WiSE-FT.
 
 \textbf{Extra backbones on the Round-1 CLIP pipeline (three seeds).} Prithvi, SkyCLIP-B/32 and RemoteCLIP-B/32 use the Round-1 CLIP recipe and pipeline, with the learning rate picked on seed-0 ID val from the same grids, extended by one step when the best value sat on an edge, and seeds 0--2 at the chosen rate. Both remote-sensing CLIPs picked $3\times10^{-5}$ for every method. Prithvi picked $10^{-4}$ for FT and LP-FT, and an extra LP-FT run at $3\times10^{-4}$ was worse, so $10^{-4}$ is an interior peak. Prithvi has no text head, so its FT starts from a random head and its WiSE-FT starts from the LP. For these models $\alpha$ is picked on the seed-mean ID val accuracy. The CLIP ViT-B/32 reference was stopped early, so we have only its LP and its seed-0 FT from the zero-shot head (at the $3\times10^{-5}$ its grid picked).
 
@@ -261,7 +261,7 @@ On FMoW-WILDS, robust fine-tuning was not the answer. LP-FT never beat plain fin
 
 \textbf{Parthav Elangovan} built the CLIP ViT-B/16 pipeline and produced the Round-1 CLIP results, including the learning-rate grids and both WiSE-FT starting points. He extended that pipeline to Prithvi-EO-2.0, SkyCLIP-B/32, RemoteCLIP-B/32 and the CLIP-B/32 reference, ran those three-seed runs, found and fixed the Prithvi feature-scaling and random-head problems, and did the fMoW leakage check.
 
-\textbf{Arjun Sreedar} built the DINOv2 pipeline and produced the Round-1 DINOv2 results, built the Round-2 satellite-backbone pipeline and ran its runs, including the preprocessing audit and the reweighting experiment, and wrote the evaluator check against the official WILDS code.
+\textbf{Arjhun Sreedar} built the DINOv2 pipeline and produced the Round-1 DINOv2 results, built the Round-2 satellite-backbone pipeline and ran its runs, including the preprocessing audit and the reweighting experiment, and wrote the evaluator check against the official WILDS code.
 
 Both shared the analysis, the poster and this report.
 

@@ -1,4 +1,4 @@
-# CS670 project — DINOv2 side (Arjun)
+# CS670 project — DINOv2 side (Arjhun)
 
 Proposal: `../proposal/main.tex`. Today 2026-12-02. Poster Dec 7–13, report by Dec 18.
 Midterm 2 is Dec 8, so runs must be cheap to launch and fully scripted.

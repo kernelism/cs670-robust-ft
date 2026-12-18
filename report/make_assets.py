@@ -368,7 +368,7 @@ def tab_round2(R):
                 lab += f", $\\alpha{{=}}${fmt_alpha(a)}" if a not in (None, "") else ""
             tl = f"{BB[bb][0]} {METH[m][0]}"
             if (bb, m) not in R and bb == "prithvi_eo2_300m" and (GEN / "rows_prithvi.tex").exists():
-                # Parthav's three-seed Prithvi runs (his make_merge_assets.py); one block replaces both rows
+                # Parthav's three-seed Prithvi runs (round1_clip/report/make_merge_assets.py); one block replaces both rows
                 if j == 0:
                     L.append((GEN / "rows_prithvi.tex").read_text(encoding="utf-8").rstrip("\n"))
                 continue
