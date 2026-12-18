@@ -63,3 +63,23 @@ The seed controls head init (random variant only), data order and augmentation. 
 - Our accuracy, worst-region and worst-year metrics match WILDS `dataset.eval()` on 6 runs × 4 splits, with max |diff| 2.9e-8 (`out/results/crosscheck_wilds_eval.csv`). The labels, regions and years in the cache match WILDS order exactly; this is asserted.
 - No NaN or inf losses occurred. The loss check raises an error on non-finite values.
 - Seed std of OOD-average accuracy is 0.1–0.3 points.
+
+## Third backbone: Prithvi-EO-2.0-100M-TL (run 2026-12-16)
+
+The same machine, venv and data caches as the CLIP runs. Extra packages: timm 1.0.31, einops 0.8.2, huggingface_hub 2.5.0.
+
+| Item | Value | How chosen |
+|---|---|---|
+| Backbone | `ibm-nasa-geospatial/Prithvi-EO-2.0-100M-TL` encoder (ViT-B/16, 86M params, MAE on HLS). Decoder dropped. Model code: `clip_fmow/prithvi_mae.py` from the same HF repo | chosen to be a remote-sensing model at CLIP's compute cost (the 300M/600M variants would take ~3.5×/7× longer per run) |
+| Input | the CLIP eval/train transforms and normalization. RGB goes into the B04/B03/B02 inputs and B05–B07 = 0 (band mean). 1 frame, no time/location coordinates | fixed a priori |
+| Feature | mean of the final patch tokens, standardized per dimension with frozen train-set mean/std (`out_prithvi/prithvi_feat_stats.pt`), then L2-normalized | standardization added after the first LP gave 23.5% ID val (unstandardized) vs. 30.9% (standardized). See `clip_fmow/README.md` |
+| Linear probe | same L-BFGS probe and wd grid as CLIP. **wd 1e-7 chosen** (interior, so no extension) | ID val |
+| LP-FT lr | grid {3e-6, 1e-5, 3e-5}. The best value sat on the edge, so the grid was extended to 1e-4, which was **chosen**. 1e-4 was still the top edge, so 3e-4 was also run on seed 0. It scored lower (54.5 vs. 56.2 ID val), confirming 1e-4 as an interior peak | seed 0, ID val |
+| FT (random head) lr | grid {1e-5, 3e-5, 1e-4}. The best value sat on the edge, so the grid was extended to 3e-4. **1e-4 chosen** | seed 0, ID val |
+| FT, random head, logit scale 100 | follow-up at the chosen ft_rand lr (1e-4), 3 seeds: logits ×100 during training (`--logit_scale 100`) | added after diagnosing the random-head runs' underfitting (see README) |
+| WiSE-FT | LP start only (no zero-shot head), same α grid | α on ID val (primary), OOD val (secondary) |
+| Everything else | identical to CLIP: AdamW, wd 0.1, cosine with 300 warm-up steps, batch 16 × 8, 5 epochs, bf16 autocast, 3 seeds | shared recipe |
+
+Runtime: base (feature extraction + LP) 5.7 min. One FT run takes about 33 min (329 s per epoch, peak VRAM 2.69 GiB). One WiSE sweep takes about 11 min. The parquet export took 63 min. The main pipeline (`run_prithvi_supervised.sh`) ran from 02:57 to 11:15 with no failures or retries. The follow-ups (LP-FT lr 3e-4, logit-scale runs) are in `clip_fmow/run_logit_scale.sh` and `logs/prithvi/timeline.txt`.
+
+An earlier launch was killed when the Claude Code session ended. It had not finished the base stage, and its partial outputs were deleted. The first full base run used unstandardized features. It was stopped after the LP result, its outputs were deleted, and everything was rerun from scratch with standardization.

@@ -1,0 +1,39 @@
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Backbone (pretraining) & Method & ID test & OOD avg & Worst (Africa) & Gap & Rel.\ gap & SUR$\to$PoW \\
+\midrule
+DINOv3-L/16 (web) & LP & 51.3 & 46.2 & 30.4 & 16.4 & 35\% & 49.3 \\
+ & FT & 70.2 & 63.5 & 42.4 & 21.9 & 34\% & 43.7 \\
+ & LP-FT & 68.3 & 61.5 & 40.1 & 23.1 & 36\% & 50.0 \\
+ & WiSE-FT (LP start), $\alpha{=}$1 & 68.3 & 61.5 & 40.1 & 23.1 & 36\% & 50.0 \\
+\midrule
+DINOv3-L/16 (SAT-493M) & LP & 48.9 & 41.4 & 28.8 & 12.8 & 31\% & 60.0 \\
+ & FT & 66.6 & 57.6 & 36.8 & 22.0 & 37\% & 48.5 \\
+ & LP-FT & 66.4 & 57.2 & 37.3 & 20.6 & 36\% & 54.7 \\
+ & WiSE-FT (LP start), $\alpha{=}$1 & 66.4 & 57.2 & 37.3 & 20.6 & 36\% & 54.7 \\
+ & FT, region$\times$class reweighted & 56.7 & 52.1 & 40.8 & 10.9 & 21\% & 26.9 \\
+\midrule
+Satlas Swin-v2-B (NAIP) & LP & 40.9 & 35.4 & 22.0 & 13.0 & 37\% & 46.8 \\
+ & LP, 512 px input & 46.4 & 40.9 & 24.7 & 15.1 & 38\% & 42.1 \\
+ & FT & 59.1 & 51.8 & 32.0 & 20.8 & 39\% & 48.7 \\
+ & LP-FT & 57.3 & 49.2 & 29.9 & 20.8 & 41\% & 52.2 \\
+ & WiSE-FT (LP start), $\alpha{=}$1 & 57.3 & 49.2 & 29.9 & 20.8 & 41\% & 52.2 \\
+\midrule
+Prithvi-EO-2.0-100M (HLS)$^\ddagger$ & LP & 31.8 & 24.9 & 17.3 & 7.0 & 29\% & 47.1 \\
+ & FT, normalised features & 38.7 & 32.9 & 21.4 & 12.5 & 37\% & 75.2 \\
+ & FT, logits $\times$100 & 54.4 & 44.7 & 25.7 & 19.4 & 43\% & 46.7 \\
+ & LP-FT & 54.7 & 45.2 & 26.0 & 20.1 & 44\% & 47.8 \\
+ & WiSE-FT (LP start), $\alpha{=}$1 & 54.7 & 45.2 & 26.0 & 20.1 & 44\% & 47.8 \\
+\midrule
+CLIP-L/14 (web) & Zero-shot & 27.5 & 28.4 & 23.9 & 0.7 & 3\% & 0.9 \\
+ & LP & 54.1 & 50.6 & 33.8 & 16.6 & 33\% & 60.0 \\
+ & FT (zero-shot head) & 70.9 & 63.2 & 42.4 & 22.7 & 35\% & 39.7 \\
+ & WiSE-FT (zero-shot start), $\alpha{=}$0.8 & 71.4 & 64.4 & 42.7 & 23.7 & 36\% & 42.9 \\
+\midrule
+SkyCLIP-L/14 (SkyScript) & Zero-shot & 29.6 & 29.9 & 18.8 & 8.2 & 30\% & 2.5 \\
+ & LP & 56.4 & 51.9 & 33.3 & 19.8 & 37\% & 50.7 \\
+\midrule
+RemoteCLIP-L/14 (RS data) & Zero-shot & 19.5 & 19.3 & 15.5 & 3.0 & 16\% & 0.1 \\
+ & LP & 51.7 & 47.6 & 33.3 & 13.9 & 30\% & 59.6 \\
+\bottomrule
+\end{tabular}

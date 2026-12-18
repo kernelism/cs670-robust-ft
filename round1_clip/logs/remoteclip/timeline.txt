@@ -1,0 +1,72 @@
+2026-12-17 00:16:11 REMOTECLIP_ARCH=ViT-B-32
+2026-12-17 00:16:11 supervisor attempt 1
+2026-12-17 00:16:11 ===== backbone remoteclip =====
+2026-12-17 00:16:12 START base --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 00:22:26 END   base --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (374s)
+2026-12-17 00:22:26 START ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 00:58:27 END   ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (2161s)
+2026-12-17 00:58:28 START ft --init zeroshot --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 01:34:53 END   ft --init zeroshot --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (2185s)
+2026-12-17 01:34:53 START ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 02:09:48 END   ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (2095s)
+  ft_zs lr=1e-05 id_val=0.63024
+  ft_zs lr=3e-05 id_val=0.63955
+  ft_zs lr=1e-04 id_val=0.60846
+2026-12-17 02:09:50 CHOSEN ft_zs lr=3e-05
+2026-12-17 02:09:50 START ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 02:45:44 END   ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (2154s)
+2026-12-17 02:45:44 START ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 03:21:44 END   ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (2160s)
+2026-12-17 03:21:44 START ft --init lp --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 03:53:02 END   ft --init lp --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1878s)
+  lpft lr=3e-06 id_val=0.57502
+  lpft lr=1e-05 id_val=0.62040
+  lpft lr=3e-05 id_val=0.63276
+  lpft: best at upper edge, extending to 1e-04
+2026-12-17 03:53:04 START ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 04:22:47 END   ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1783s)
+  lpft lr=3e-06 id_val=0.57502
+  lpft lr=1e-05 id_val=0.62040
+  lpft lr=3e-05 id_val=0.63276
+  lpft lr=1e-04 id_val=0.60307
+2026-12-17 04:22:49 CHOSEN lpft lr=3e-05
+2026-12-17 04:22:49 START ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 04:52:30 END   ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1781s)
+2026-12-17 04:52:31 START ft --init random --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 05:22:32 END   ft --init random --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1801s)
+2026-12-17 05:22:32 START ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 05:52:50 END   ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1818s)
+  ft_rand lr=1e-05 id_val=0.58826
+  ft_rand lr=3e-05 id_val=0.60916
+  ft_rand lr=1e-04 id_val=0.52094
+2026-12-17 05:52:52 CHOSEN ft_rand lr=3e-05
+2026-12-17 05:52:52 START ft --init zeroshot --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 06:23:23 END   ft --init zeroshot --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1831s)
+2026-12-17 06:23:23 START ft --init lp --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 06:53:26 END   ft --init lp --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1804s)
+2026-12-17 06:53:27 START ft --init random --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 07:23:58 END   ft --init random --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1831s)
+2026-12-17 07:23:59 START ft --init zeroshot --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 07:54:13 END   ft --init zeroshot --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1815s)
+2026-12-17 07:54:14 START ft --init lp --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 08:24:44 END   ft --init lp --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1830s)
+2026-12-17 08:24:44 START ft --init random --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 08:54:53 END   ft --init random --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (1809s)
+2026-12-17 08:54:53 START wise --init zeroshot --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 09:01:12 END   wise --init zeroshot --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (379s)
+2026-12-17 09:01:12 START wise --init lp --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 09:07:29 END   wise --init lp --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (377s)
+2026-12-17 09:07:29 START wise --init zeroshot --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 09:13:49 END   wise --init zeroshot --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (379s)
+2026-12-17 09:13:50 START wise --init lp --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 09:20:10 END   wise --init lp --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (380s)
+2026-12-17 09:20:10 START wise --init zeroshot --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 09:26:31 END   wise --init zeroshot --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (381s)
+2026-12-17 09:26:31 START wise --init lp --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 09:32:47 END   wise --init lp --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (376s)
+2026-12-17 09:32:47 START analyze --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 09:33:22 END   analyze --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (35s)
+2026-12-17 09:33:22 START export --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4
+2026-12-17 10:33:10 END   export --backbone remoteclip --data ../data --out ../out_remoteclip --cache_dir ../out/cache --workers 4 (3588s)
+2026-12-17 10:33:11 DONE remoteclip
+2026-12-17 13:26:43 NOTE: remoteclip had finished (DONE above). The clip_b32 control was stopped by user request (SkyCLIP only). lpft_s0.log was deleted by mistake; out_remoteclip/preds/lpft_s0.npz is intact.

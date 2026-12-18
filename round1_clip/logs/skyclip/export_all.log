@@ -1,0 +1,61 @@
+No pretrained weights loaded for model 'ViT-B-32'. Model initialized randomly.
+[export ft_rand_lr1e-04_s0] id_val=0.5031 agree=1.00000  id_test=0.4943 agree=1.00000  val=0.4919 agree=1.00000  test=0.4181 agree=1.00000
+[export ft_rand_lr1e-05_s0] id_val=0.5927 agree=1.00000  id_test=0.5799 agree=1.00000  val=0.5670 agree=1.00000  test=0.4920 agree=1.00000
+[export ft_rand_s0] id_val=0.6140 agree=1.00000  id_test=0.5980 agree=1.00000  val=0.5875 agree=1.00000  test=0.5036 agree=1.00000
+[export ft_rand_s1] id_val=0.6135 agree=1.00000  id_test=0.5995 agree=1.00000  val=0.5921 agree=1.00000  test=0.5176 agree=1.00000
+[export ft_rand_s2] id_val=0.6081 agree=1.00000  id_test=0.5952 agree=1.00000  val=0.5853 agree=1.00000  test=0.5065 agree=1.00000
+[export ft_zs_lr1e-04_s0] id_val=0.6128 agree=1.00000  id_test=0.5884 agree=1.00000  val=0.5754 agree=1.00000  test=0.4979 agree=1.00000
+[export ft_zs_lr1e-05_s0] id_val=0.6420 agree=1.00000  id_test=0.6256 agree=1.00000  val=0.6216 agree=1.00000  test=0.5478 agree=1.00000
+[export ft_zs_s0] id_val=0.6491 agree=1.00000  id_test=0.6300 agree=1.00000  val=0.6175 agree=1.00000  test=0.5429 agree=1.00000
+[export ft_zs_s1] id_val=0.6517 agree=1.00000  id_test=0.6255 agree=1.00000  val=0.6150 agree=1.00000  test=0.5458 agree=1.00000
+[export ft_zs_s2] id_val=0.6493 agree=1.00000  id_test=0.6243 agree=1.00000  val=0.6220 agree=1.00000  test=0.5415 agree=1.00000
+[export linprobe] id_val=0.5036 agree=1.00000  id_test=0.4891 agree=1.00000  val=0.4976 agree=1.00000  test=0.4424 agree=1.00000
+[export lpft_lr1e-04_s0] id_val=0.6144 agree=1.00000  id_test=0.5849 agree=1.00000  val=0.5683 agree=1.00000  test=0.4948 agree=1.00000
+[export lpft_lr1e-05_s0] id_val=0.6361 agree=1.00000  id_test=0.6111 agree=1.00000  val=0.6033 agree=1.00000  test=0.5237 agree=1.00000
+[export lpft_lr3e-06_s0] id_val=0.5997 agree=1.00000  id_test=0.5800 agree=1.00000  val=0.5650 agree=1.00000  test=0.4867 agree=1.00000
+[export lpft_s0] id_val=0.6418 agree=1.00000  id_test=0.6174 agree=1.00000  val=0.6051 agree=1.00000  test=0.5271 agree=1.00000
+[export lpft_s1] id_val=0.6365 agree=1.00000  id_test=0.6120 agree=1.00000  val=0.5942 agree=1.00000  test=0.5185 agree=1.00000
+[export lpft_s2] id_val=0.6372 agree=1.00000  id_test=0.6151 agree=1.00000  val=0.5984 agree=1.00000  test=0.5161 agree=1.00000
+[export zeroshot] id_val=0.2042 agree=1.00000  id_test=0.2073 agree=1.00000  val=0.2316 agree=1.00000  test=0.2149 agree=1.00000
+[export wise_lp_s0_a0.00] copied from linprobe
+[export wise_lp_s0_a0.20] id_val=0.5625 agree=1.00000  id_test=0.5453 agree=1.00000  val=0.5557 agree=1.00000  test=0.4921 agree=1.00000
+[export wise_lp_s0_a0.40] id_val=0.6053 agree=1.00000  id_test=0.5813 agree=1.00000  val=0.5949 agree=1.00000  test=0.5289 agree=1.00000
+[export wise_lp_s0_a0.50] id_val=0.6246 agree=1.00000  id_test=0.5997 agree=1.00000  val=0.6078 agree=1.00000  test=0.5398 agree=1.00000
+[export wise_lp_s0_a0.60] id_val=0.6376 agree=1.00000  id_test=0.6108 agree=1.00000  val=0.6173 agree=1.00000  test=0.5455 agree=1.00000
+[export wise_lp_s0_a0.80] id_val=0.6482 agree=1.00000  id_test=0.6271 agree=1.00000  val=0.6200 agree=1.00000  test=0.5470 agree=1.00000
+[export wise_lp_s0_a1.00] copied from lpft_s0
+[export wise_lp_s1_a0.00] copied from linprobe
+[export wise_lp_s1_a0.20] id_val=0.5632 agree=1.00000  id_test=0.5424 agree=1.00000  val=0.5543 agree=1.00000  test=0.4900 agree=1.00000
+[export wise_lp_s1_a0.40] id_val=0.6060 agree=1.00000  id_test=0.5786 agree=1.00000  val=0.5909 agree=1.00000  test=0.5222 agree=1.00000
+[export wise_lp_s1_a0.50] id_val=0.6220 agree=1.00000  id_test=0.5965 agree=1.00000  val=0.6010 agree=1.00000  test=0.5324 agree=1.00000
+[export wise_lp_s1_a0.60] id_val=0.6356 agree=1.00000  id_test=0.6100 agree=1.00000  val=0.6096 agree=1.00000  test=0.5388 agree=1.00000
+[export wise_lp_s1_a0.80] id_val=0.6437 agree=1.00000  id_test=0.6218 agree=1.00000  val=0.6108 agree=1.00000  test=0.5380 agree=1.00000
+[export wise_lp_s1_a1.00] copied from lpft_s1
+[export wise_lp_s2_a0.00] copied from linprobe
+[export wise_lp_s2_a0.20] id_val=0.5632 agree=1.00000  id_test=0.5459 agree=1.00000  val=0.5548 agree=1.00000  test=0.4902 agree=1.00000
+[export wise_lp_s2_a0.40] id_val=0.6086 agree=1.00000  id_test=0.5891 agree=1.00000  val=0.5965 agree=1.00000  test=0.5234 agree=1.00000
+[export wise_lp_s2_a0.50] id_val=0.6261 agree=1.00000  id_test=0.6044 agree=1.00000  val=0.6098 agree=1.00000  test=0.5337 agree=1.00000
+[export wise_lp_s2_a0.60] id_val=0.6378 agree=1.00000  id_test=0.6163 agree=1.00000  val=0.6150 agree=1.00000  test=0.5386 agree=1.00000
+[export wise_lp_s2_a0.80] id_val=0.6480 agree=1.00000  id_test=0.6231 agree=1.00000  val=0.6145 agree=1.00000  test=0.5407 agree=1.00000
+[export wise_lp_s2_a1.00] copied from lpft_s2
+[export wise_zs_s0_a0.00] copied from zeroshot
+[export wise_zs_s0_a0.20] id_val=0.3645 agree=1.00000  id_test=0.3604 agree=1.00000  val=0.3948 agree=1.00000  test=0.3570 agree=1.00000
+[export wise_zs_s0_a0.40] id_val=0.5274 agree=1.00000  id_test=0.5173 agree=1.00000  val=0.5320 agree=1.00000  test=0.4867 agree=1.00000
+[export wise_zs_s0_a0.50] id_val=0.5809 agree=1.00000  id_test=0.5650 agree=1.00000  val=0.5760 agree=1.00000  test=0.5222 agree=1.00000
+[export wise_zs_s0_a0.60] id_val=0.6201 agree=1.00000  id_test=0.6003 agree=1.00000  val=0.6054 agree=1.00000  test=0.5441 agree=1.00000
+[export wise_zs_s0_a0.80] id_val=0.6557 agree=1.00000  id_test=0.6299 agree=1.00000  val=0.6313 agree=1.00000  test=0.5596 agree=1.00000
+[export wise_zs_s0_a1.00] copied from ft_zs_s0
+[export wise_zs_s1_a0.00] copied from zeroshot
+[export wise_zs_s1_a0.20] id_val=0.3719 agree=1.00000  id_test=0.3640 agree=1.00000  val=0.4000 agree=1.00000  test=0.3590 agree=1.00000
+[export wise_zs_s1_a0.40] id_val=0.5263 agree=1.00000  id_test=0.5162 agree=1.00000  val=0.5344 agree=1.00000  test=0.4860 agree=1.00000
+[export wise_zs_s1_a0.50] id_val=0.5756 agree=1.00000  id_test=0.5645 agree=1.00000  val=0.5772 agree=1.00000  test=0.5244 agree=1.00000
+[export wise_zs_s1_a0.60] id_val=0.6162 agree=1.00000  id_test=0.5995 agree=1.00000  val=0.6063 agree=1.00000  test=0.5495 agree=1.00000
+[export wise_zs_s1_a0.80] id_val=0.6502 agree=1.00000  id_test=0.6281 agree=1.00000  val=0.6303 agree=1.00000  test=0.5635 agree=1.00000
+[export wise_zs_s1_a1.00] copied from ft_zs_s1
+[export wise_zs_s2_a0.00] copied from zeroshot
+[export wise_zs_s2_a0.20] id_val=0.3703 agree=1.00000  id_test=0.3662 agree=1.00000  val=0.4011 agree=1.00000  test=0.3623 agree=1.00000
+[export wise_zs_s2_a0.40] id_val=0.5334 agree=1.00000  id_test=0.5242 agree=1.00000  val=0.5415 agree=1.00000  test=0.4883 agree=1.00000
+[export wise_zs_s2_a0.50] id_val=0.5842 agree=1.00000  id_test=0.5721 agree=1.00000  val=0.5833 agree=1.00000  test=0.5251 agree=1.00000
+[export wise_zs_s2_a0.60] id_val=0.6217 agree=1.00000  id_test=0.6038 agree=1.00000  val=0.6115 agree=1.00000  test=0.5464 agree=1.00000
+[export wise_zs_s2_a0.80] id_val=0.6477 agree=1.00000  id_test=0.6304 agree=1.00000  val=0.6346 agree=1.00000  test=0.5628 agree=1.00000
+[export wise_zs_s2_a1.00] copied from ft_zs_s2

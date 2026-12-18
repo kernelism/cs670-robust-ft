@@ -1,0 +1,6 @@
+No pretrained weights loaded for model 'ViT-B-32'. Model initialized randomly.
+[wise_zs_s2_a0.20] id_val=0.3703  id_test=0.3662  val=0.4011  test=0.3623
+[wise_zs_s2_a0.40] id_val=0.5334  id_test=0.5242  val=0.5415  test=0.4883
+[wise_zs_s2_a0.50] id_val=0.5842  id_test=0.5721  val=0.5833  test=0.5251
+[wise_zs_s2_a0.60] id_val=0.6217  id_test=0.6038  val=0.6115  test=0.5464
+[wise_zs_s2_a0.80] id_val=0.6477  id_test=0.6304  val=0.6346  test=0.5628

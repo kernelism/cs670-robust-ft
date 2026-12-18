@@ -46,7 +46,7 @@ ID-val accuracy is in %. Picking on OOD instead would have chosen 1e-5 for FT an
 1. **LP-FT does not beat FT.** It is 0.8 points lower on ID and 1.4 lower on OOD, both larger than the seed std. The 0.9-point worst-region gap is within noise.
 2. **WiSE-FT gives a real but small bulge from the LP start.** At α = 0.8 it keeps LP-FT's ID accuracy and adds +1.3 OOD and +1.2 worst-region. It still only ties plain FT.
 3. **From the zero-shot start, the ID-val rule picks α = 1, so WiSE-FT reduces to plain FT.** The bulge is there (α = 0.8 gives +1.2 OOD), but only an OOD-val selection finds it.
-4. **The text-derived head matters.** FT from a random head ends up 1.7 points lower on ID, 2.5 lower on OOD and 2.4 lower on worst region than FT from the zero-shot head, all beyond the seed std.
+4. **The text-derived head matters, partly through its temperature.** FT from a random head ends up 1.7 points lower on ID, 2.5 lower on OOD and 2.4 lower on worst region than FT from the zero-shot head, all beyond the seed std. The zero-shot head also carries CLIP's logit scale (×100). A random head trained with the same ×100 scale (seed 0 only, found during the Prithvi run, see below) gets 66.4 ID / 58.6 OOD. That compares with 65.7 / 57.4 unscaled and 67.3 / 59.3 for the zero-shot head on seed 0, so about 60% of the OOD gap is temperature, and the text directions explain the rest.
 
 ### Comparison with published numbers
 
@@ -82,6 +82,32 @@ DINOv2 numbers are from Arjun's results. Both halves use the same protocol: 3 se
 - **LP-FT** is below FT for both (−1.4 OOD for CLIP, −2.8 for DINOv2).
 - **WiSE-FT** from the LP start recovers more for CLIP (+1.3 OOD over LP-FT) than for DINOv2 (+0.1). The weight-space bulge transfers only weakly to the self-supervised model.
 - **Both backbones fail the same way on African residential buildings**, which points to the data (label shift) rather than to the pretraining objective.
+- **A satellite-pretrained backbone (Prithvi-EO-2.0, next section) does not change this.** Robust FT again fails to beat a properly scaled plain FT, and the same Africa failure appears, while the backbone itself is far weaker on high-resolution RGB.
+
+## Third backbone: a remote-sensing foundation model (Prithvi-EO-2.0)
+
+CLIP and DINOv2 are both pretrained on web photos, so the natural follow-up is a model pretrained on satellite data. We use **Prithvi-EO-2.0-100M-TL** (IBM/NASA, 2024): a ViT-B/16 MAE-pretrained on multispectral Harmonized Landsat-Sentinel imagery at 30 m resolution. It has the same encoder size and cost as our CLIP model. Same protocol as above: the same splits, recipe, lr grids with edge extension (picked on seed-0 ID val), 3 seeds, and α picked on ID val.
+
+**Adapting it.** FMoW is RGB at under 1 m resolution, so Prithvi gets R, G and B in its red/green/blue inputs, and its NIR/SWIR inputs are set to the band mean. The pooled MAE features are strongly anisotropic, so they are standardized with frozen train-set statistics. This is the standard MAE linear-probe fix, and it raises the LP from 23.5 to 30.9 ID val. Prithvi has no text tower, so there is no zero-shot head. Details are in [`clip_fmow/README.md`](clip_fmow/README.md).
+
+| Method (Prithvi) | ID test | OOD test | OOD worst region (Africa) | OOD worst year (2017) |
+|---|---|---|---|---|
+| Linear probe | 31.8 | 24.9 | 17.3 | 23.1 |
+| FT, random head (shared recipe) | 38.7 ± 0.5 | 32.9 ± 0.3 | 21.4 ± 0.6 | 28.2 ± 0.5 |
+| FT, random head, logit scale 100 | 54.4 ± 0.1 | 44.7 ± 0.4 | 25.7 ± 0.8 | 39.6 ± 0.4 |
+| LP-FT (lr 1e-4) | **54.7** ± 0.3 | 45.2 ± 0.3 | 26.0 ± 0.2 | 40.2 ± 0.5 |
+| WiSE-FT, LP start, α = 1.0 (ID val) | = LP-FT | = LP-FT | = LP-FT | = LP-FT |
+| *WiSE-FT, LP start, α = 0.8 (OOD val, not the headline protocol)* | *53.9* | ***46.2*** | ***26.4*** | ***41.6*** |
+
+lr grids (seed 0, ID val): LP-FT 3e-6 → 1e-4 gives 38.0 / 46.2 / 53.0 / **56.2**, and 3e-4 gives 54.5. FT (random head) 1e-5 → 3e-4 gives 32.0 / 38.6 / **39.6** / 37.4. Prithvi wants a 3× higher lr than CLIP and DINOv2 (both 3e-5), as expected for an MAE encoder whose features must move further. Tables: `report/prithvi/`.
+
+![Three backbones](report/prithvi/figures/three_backbones.png)
+
+**What it shows**
+1. **The remote-sensing model is the worst backbone here, by a wide margin.** It trails CLIP by 13 points on ID and 14 on OOD after fine-tuning, and by 16 / 18 in the linear probe. Satellite pretraining does not transfer across resolution (30 m → sub-meter) or band set (6-band multispectral → RGB). At 30 m, a single-unit house is smaller than one pixel, and Prithvi never saw objects at FMoW's scale.
+2. **With the shared recipe, FT from a random head collapses (38.7 ID), and we traced why.** Features are L2-normalized, so a fresh linear head starts with tiny logits. It cannot grow them fast enough under lr 1e-4 and wd 0.1: final train loss is 2.78 vs. 1.13 for LP-FT, and 25 of 62 classes are never predicted correctly. A fixed logit scale of 100 (CLIP's own temperature) removes the problem, and **FT then ties LP-FT** (44.7 vs. 45.2 OOD, within ~1.5 seed std). The LP-FT "advantage" under the shared recipe was a head-temperature effect, not feature distortion. CLIP shows a smaller version of the same effect (see point 4 above).
+3. **WiSE-FT reproduces the CLIP zero-shot-start pattern.** The ID-val rule picks α = 1, so WiSE-FT is just LP-FT. There is a bulge, though: α = 0.8 gives +1.0 OOD and +1.4 on 2017, but only an OOD-val selection finds it. Unlike CLIP, the path is not monotone. At α = 0.2, accuracy falls *below* both endpoints (24.9 ID / 21.3 OOD vs. LP's 31.8 / 24.9). The MAE weights move far during fine-tuning, so the start and end are not in one linearly connected basin until α is near 1.
+4. **Same Africa failure.** LP-FT drops 36 points on Africa (61.9 ID → 26.0 OOD) but only 5 on Europe (53.2 → 48.1). African single-unit residential is classified correctly 6.7% of the time vs. 34.4% elsewhere, and 48% of those houses are predicted as place of worship. That makes three backbones with three pretraining objectives (contrastive image-text, self-distillation, satellite MAE) failing the same way, which supports the label-shift explanation.
 
 ## Repository layout
 
@@ -91,6 +117,8 @@ DINOv2 numbers are from Arjun's results. Both halves use the same protocol: 3 se
 | `out/preds/` | Per-example predictions (`.npz`) for every run and α. Every number above is regenerated from these. |
 | `out/results/` | Output of `clip_fmow.py analyze` |
 | `clip_fmow/run_lr_grid.sh` | lr grid, extra seeds and parquet export (matches the DINOv2 protocol) |
+| `clip_fmow/run_prithvi*.sh`, `run_logit_scale.sh`, `prithvi_mae.py` | Prithvi-EO-2.0 third backbone (`--backbone prithvi`) and the logit-scale follow-up |
+| `out_prithvi/preds/`, `report/prithvi/` | Prithvi predictions, and its tables and figures (`report/make_prithvi_assets.py`) |
 | `report/` | LaTeX results section, figures, CSVs, `make_report_assets.py`, `reproducibility.md` |
 | `logs/` | Logs from the full run |
 
@@ -103,7 +131,8 @@ Not tracked because they are too large: the dataset (~50 GB), image caches (~9 G
 - **Bootstrap CIs cover seed 0 only.**
 - **The α grid is coarse.**
 - **Some per-class Africa numbers rest on 10–25 images.**
+- **Prithvi runs off-label.** It gets RGB only (3 of its 6 bands) at ~30× finer resolution than its pretraining. Its weak numbers say "doesn't transfer to this input", not "satellite pretraining is useless". The logit-scale fix was found after the main runs. It has 3 seeds for Prithvi, but only seed 0 for CLIP, and it was not rerun for LP-FT/WiSE.
 
 ## References
 
-Christie et al., *Functional Map of the World*, CVPR 2018 · Koh et al., *WILDS*, ICML 2021 · Kumar et al., *LP-FT*, ICLR 2022 · Oquab et al., *DINOv2*, TMLR 2024 · Radford et al., *CLIP*, ICML 2021 · Wortsman et al., *WiSE-FT*, CVPR 2022 · Goyal et al., *FLYP*, CVPR 2023
+Christie et al., *Functional Map of the World*, CVPR 2018 · Koh et al., *WILDS*, ICML 2021 · Kumar et al., *LP-FT*, ICLR 2022 · Oquab et al., *DINOv2*, TMLR 2024 · Radford et al., *CLIP*, ICML 2021 · Wortsman et al., *WiSE-FT*, CVPR 2022 · Goyal et al., *FLYP*, CVPR 2023 · He et al., *Masked Autoencoders*, CVPR 2022 · Szwarcman et al., *Prithvi-EO-2.0*, arXiv:2412.02732

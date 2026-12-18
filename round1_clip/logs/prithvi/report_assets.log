@@ -1,0 +1,43 @@
+          method                 family  alpha alpha_chosen_on  n_seeds  id_test  id_test_std  ood_test  ood_test_std  ood_worst_region  ood_worst_region_std  ood_worst_year  ood_worst_year_std  id_val  id_val_std  ood_val  ood_val_std worst_region_name  ood_ci_lo  ood_ci_hi  wr_ci_lo  wr_ci_hi
+0       linprobe               linprobe    NaN                        1    31.84          NaN     24.86           NaN             17.32                   NaN           23.08                 NaN   30.95         NaN    29.28          NaN            Africa      24.32      25.41     15.77     18.74
+1        ft_rand        ft_rand_lr1e-04    NaN                        3    38.66         0.47     32.85          0.29             21.35                  0.64           28.24                0.47   38.98        0.72    38.99         0.31            Africa      32.49      33.72     20.52     23.79
+2  ft_rand_ls100  ft_rand_lr1e-04_ls100    NaN                        3    54.37         0.11     44.71          0.38             25.74                  0.79           39.64                0.38   56.25        0.14    52.39         0.25            Africa      44.45      45.76     24.22     27.69
+3           lpft           lpft_lr1e-04    NaN                        3    54.68         0.31     45.23          0.31             26.02                  0.21           40.23                0.52   56.52        0.30    52.88         0.13            Africa      44.92      46.20     24.57     27.88
+4        wise_lp        wise_lp_lr1e-04    1.0          ID val        3    54.68         0.31     45.23          0.31             26.02                  0.21           40.23                0.52   56.52        0.30    52.88         0.13            Africa      44.92      46.20     24.57     27.88
+5        wise_lp        wise_lp_lr1e-04    0.8         OOD val        3    53.91         0.11     46.23          0.24             26.44                  0.59           41.64                0.41   55.49        0.18    53.13         0.10            Africa      45.83      47.09     25.03     28.58
+ method    lr  id_val  id_test  ood_test  ood_worst_region  chosen
+ft_rand 1e-05   32.05    31.46     26.42             18.09   False
+ft_rand 3e-05   38.60    38.62     32.58             20.48   False
+ft_rand 1e-04   39.59    39.18     33.14             22.06    True
+ft_rand 3e-04   37.42    37.41     30.76             20.25   False
+   lpft 3e-06   37.95    38.68     30.81             19.32   False
+   lpft 1e-05   46.16    45.72     37.02             21.94   False
+   lpft 3e-05   53.01    51.64     42.00             25.22   False
+   lpft 1e-04   56.24    54.85     45.58             26.26    True
+   lpft 3e-04   54.47    52.74     43.35             25.22   False
+                  family  alpha  sur_acc_africa  sur_acc_elsewhere  sur_to_pow_africa
+0               linprobe    NaN             5.3               13.3               47.1
+1        ft_rand_lr1e-04    NaN             0.0                0.0               75.2
+2  ft_rand_lr1e-04_ls100    NaN             8.9               35.9               46.7
+3           lpft_lr1e-04    NaN             6.7               34.4               47.8
+4        wise_lp_lr1e-04    1.0             6.7               34.4               47.8
+                              method             backbone  id_test  ood_test  ood_worst_region  n_seeds    source
+0                       Linear probe        CLIP ViT-B/16     48.1      43.2              29.8      1.0  computed
+1                       Linear probe      DINOv2 ViT-B/14     45.2      40.0              24.9      3.0    quoted
+2                       Linear probe  Prithvi-EO-2.0-100M     31.8      24.9              17.3      1.0  computed
+3                   FT (random head)        CLIP ViT-B/16     65.8      57.1              35.1      3.0  computed
+4                   FT (random head)      DINOv2 ViT-B/14     70.3      64.4              44.5      3.0    quoted
+5                   FT (random head)  Prithvi-EO-2.0-100M     38.7      32.9              21.4      3.0  computed
+6     FT, zero-shot head (CLIP only)        CLIP ViT-B/16     67.5      59.5              37.5      3.0  computed
+7     FT, zero-shot head (CLIP only)      DINOv2 ViT-B/14      NaN       NaN               NaN      NaN    quoted
+8     FT, zero-shot head (CLIP only)  Prithvi-EO-2.0-100M      NaN       NaN               NaN      NaN  computed
+9   FT, random head, logit scale 100        CLIP ViT-B/16     66.4      58.6              37.1      1.0  computed
+10  FT, random head, logit scale 100      DINOv2 ViT-B/14      NaN       NaN               NaN      NaN    quoted
+11  FT, random head, logit scale 100  Prithvi-EO-2.0-100M     54.4      44.7              25.7      3.0  computed
+12                             LP-FT        CLIP ViT-B/16     66.7      58.1              36.6      3.0  computed
+13                             LP-FT      DINOv2 ViT-B/14     69.0      61.6              41.3      3.0    quoted
+14                             LP-FT  Prithvi-EO-2.0-100M     54.7      45.2              26.0      3.0  computed
+15   WiSE-FT, LP start (α on ID val)        CLIP ViT-B/16     66.7      59.3              37.9      3.0  computed
+16   WiSE-FT, LP start (α on ID val)      DINOv2 ViT-B/14     69.1      61.7              41.5      3.0    quoted
+17   WiSE-FT, LP start (α on ID val)  Prithvi-EO-2.0-100M     54.7      45.2              26.0      3.0  computed
+{'id_val': 1.0, 'ood_val': 0.8}

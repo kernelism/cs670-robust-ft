@@ -1,0 +1,40 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+prithvi: loaded feature statistics from ../out_prithvi\prithvi_feat_stats.pt
+[export ft_rand_lr1e-04_ls100_s0] id_val=0.5641 agree=1.00000  id_test=0.5424 agree=1.00000  val=0.5267 agree=1.00000  test=0.4512 agree=1.00000
+[export ft_rand_lr1e-04_ls100_s1] id_val=0.5617 agree=1.00000  id_test=0.5445 agree=1.00000  val=0.5222 agree=1.00000  test=0.4464 agree=1.00000
+[export ft_rand_lr1e-04_ls100_s2] id_val=0.5618 agree=1.00000  id_test=0.5444 agree=1.00000  val=0.5227 agree=1.00000  test=0.4437 agree=1.00000
+exists ft_rand_lr1e-04_s0
+exists ft_rand_lr1e-04_s1
+exists ft_rand_lr1e-04_s2
+exists ft_rand_lr1e-05_s0
+exists ft_rand_lr3e-04_s0
+exists ft_rand_s0
+exists linprobe
+exists lpft_lr1e-04_s0
+exists lpft_lr1e-04_s1
+exists lpft_lr1e-04_s2
+exists lpft_lr1e-05_s0
+[export lpft_lr3e-04_s0] id_val=0.5447 agree=1.00000  id_test=0.5274 agree=1.00000  val=0.5107 agree=1.00000  test=0.4335 agree=1.00000
+exists lpft_lr3e-06_s0
+exists lpft_s0
+exists wise_lp_lr1e-04_s0_a0.00
+exists wise_lp_lr1e-04_s0_a0.20
+exists wise_lp_lr1e-04_s0_a0.40
+exists wise_lp_lr1e-04_s0_a0.50
+exists wise_lp_lr1e-04_s0_a0.60
+exists wise_lp_lr1e-04_s0_a0.80
+exists wise_lp_lr1e-04_s0_a1.00
+exists wise_lp_lr1e-04_s1_a0.00
+exists wise_lp_lr1e-04_s1_a0.20
+exists wise_lp_lr1e-04_s1_a0.40
+exists wise_lp_lr1e-04_s1_a0.50
+exists wise_lp_lr1e-04_s1_a0.60
+exists wise_lp_lr1e-04_s1_a0.80
+exists wise_lp_lr1e-04_s1_a1.00
+exists wise_lp_lr1e-04_s2_a0.00
+exists wise_lp_lr1e-04_s2_a0.20
+exists wise_lp_lr1e-04_s2_a0.40
+exists wise_lp_lr1e-04_s2_a0.50
+exists wise_lp_lr1e-04_s2_a0.60
+exists wise_lp_lr1e-04_s2_a0.80
+exists wise_lp_lr1e-04_s2_a1.00

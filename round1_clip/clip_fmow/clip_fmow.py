@@ -22,6 +22,16 @@ import numpy as np
 
 SPLITS = ["id_val", "id_test", "val", "test"]   # val = OOD val, test = OOD test
 WORKERS = 2                                      # DataLoader workers for eval; set from --workers
+BACKBONE = "clip"                                # set from --backbone: "clip" (OpenAI ViT-B/16), "clip_b32" (OpenAI ViT-B/32),
+                                                 # "remoteclip" (RemoteCLIP ViT-B/32) or "prithvi" (Prithvi-EO-2.0-100M-TL)
+CLIP_FAMILY = ("clip", "clip_b32", "remoteclip", "skyclip", "clip_b32_laion")  # backbones with a CLIP text tower (zero-shot head available)
+BACKBONE_TITLE = {"clip": "CLIP ViT-B/16", "clip_b32": "CLIP ViT-B/32", "remoteclip": "RemoteCLIP ViT-B/32",
+                  "skyclip": "SkyCLIP ViT-B/32", "clip_b32_laion": "CLIP ViT-B/32 (LAION-2B)",
+                  "prithvi": "Prithvi-EO-2.0-100M-TL"}
+REMOTECLIP_ARCH = os.environ.get("REMOTECLIP_ARCH", "ViT-B-32-quickgelu")  # see load_clip
+FEAT_DIM = 512                                   # 512 for CLIP, 768 for Prithvi
+CACHE_DIR = None                                 # shared uint8 image cache; default <out>/cache
+OUT_DIR = None                                   # --out, so load_clip can find Prithvi's feature statistics
 ALL_SPLITS = ["train"] + SPLITS
 MEAN = (0.48145466, 0.4578275, 0.40821073)
 STD = (0.26862954, 0.26130258, 0.27577711)
@@ -133,7 +143,7 @@ def load_wilds(root, download):
 
 
 def cache_paths(out, split):
-    d = os.path.join(out, "cache")
+    d = CACHE_DIR or os.path.join(out, "cache")
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, f"{split}.u8"), os.path.join(d, f"{split}_meta.npz")
 
@@ -213,12 +223,93 @@ def stage_prep(a):
 # ----------------------------------------------------------------------------
 # model
 # ----------------------------------------------------------------------------
+class PrithviVisual(__import__("torch").nn.Module):
+    """Prithvi-EO-2.0-100M-TL encoder (IBM/NASA, MAE-pretrained on multispectral HLS imagery) as an image
+    feature extractor. FMoW is RGB only, so the normalized R, G, B channels go into Prithvi's red (B04),
+    green (B03) and blue (B02) inputs, and the three NIR/SWIR inputs (B05-B07) are 0, i.e. the pretraining
+    band mean after normalization. No time/location coordinates are passed. Feature = mean of the final
+    patch tokens (standard for MAE encoders, whose CLS token gets no training signal), standardized per
+    dimension with fixed train-set statistics (buffers feat_mu / feat_sd, set once by the base stage).
+    MAE features are strongly anisotropic (mean cosine to the mean feature ~0.92), so without this the linear
+    probe is badly conditioned; the MAE paper adds a non-affine BatchNorm before the linear head for the same
+    reason. The buffers are frozen during FT and identical at both WiSE endpoints."""
+    REPO, FILE = "ibm-nasa-geospatial/Prithvi-EO-2.0-100M-TL", "Prithvi_EO_V2_100M_TL.pt"
+
+    def __init__(self):
+        import sys, torch
+        from huggingface_hub import hf_hub_download
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from prithvi_mae import PrithviViT
+        super().__init__()
+        self.enc = PrithviViT(img_size=224, patch_size=(1, 16, 16), num_frames=1, in_chans=6, embed_dim=768,
+                              depth=12, num_heads=12, mlp_ratio=4.0, coords_encoding=["time", "location"],
+                              coords_scale_learn=True)
+        ck = torch.load(hf_hub_download(self.REPO, self.FILE), map_location="cpu")
+        # pos_embed is a fixed sin-cos buffer; the checkpoint's is for 4 frames, ours is rebuilt for 1 frame
+        sd = {k[len("encoder."):]: v for k, v in ck.items() if k.startswith("encoder.") and k != "encoder.pos_embed"}
+        missing, unexpected = self.enc.load_state_dict(sd, strict=False)
+        assert list(missing) == ["pos_embed"] and not unexpected, (missing, unexpected)
+        self.register_buffer("feat_mu", torch.zeros(768)); self.register_buffer("feat_sd", torch.ones(768))
+        st = os.path.join(OUT_DIR or "", "prithvi_feat_stats.pt")
+        if OUT_DIR and os.path.exists(st):
+            d = torch.load(st, map_location="cpu"); self.feat_mu.copy_(d["mu"]); self.feat_sd.copy_(d["sd"])
+            print(f"prithvi: loaded feature statistics from {st}", flush=True)
+
+    def forward(self, x):
+        import torch
+        z = torch.zeros_like(x[:, :1])
+        x = torch.cat([x[:, 2:3], x[:, 1:2], x[:, 0:1], z, z, z], 1).unsqueeze(2)   # B,6,T=1,H,W
+        e = self.enc
+        x = e.patch_embed(x) + e.pos_embed[:, 1:, :]
+        cls = (e.cls_token + e.pos_embed[:, :1, :]).expand(x.shape[0], -1, -1)
+        x = torch.cat((cls, x), 1)
+        for blk in e.blocks:
+            x = blk(x)
+        f = e.norm(x)[:, 1:].mean(1).float()   # fp32: the mean subtraction cancels most of the vector
+        return (f - self.feat_mu) / self.feat_sd
+
+
+class _Backbone:
+    def __init__(self, visual): self.visual = visual
+
+
 def load_clip(device):
+    if BACKBONE == "prithvi":
+        return _Backbone(PrithviVisual().to(device).float()), None, None
     import open_clip
     # OpenAI weights were trained with QuickGELU; plain "ViT-B-16" in open_clip>=2.x builds nn.GELU
     # and silently degrades the features (open_clip warns "QuickGELU mismatch").
-    model, preprocess_train, _ = open_clip.create_model_and_transforms("ViT-B-16-quickgelu", pretrained="openai")
-    tok = open_clip.get_tokenizer("ViT-B-16-quickgelu")
+    if BACKBONE == "remoteclip":
+        # RemoteCLIP (Liu et al., IEEE TGRS 2024): CLIP continually pretrained on ~166k remote-sensing images
+        # (RSICD, RSITMD, UCM captions; 10 detection and 4 segmentation datasets turned into captions; no fMoW).
+        # Released as an OpenCLIP state dict without an activation flag; REMOTECLIP_ARCH is set by the
+        # QuickGELU check in the README (zero-shot ID-val accuracy, never OOD).
+        from huggingface_hub import hf_hub_download
+        import torch
+        model, preprocess_train, _ = open_clip.create_model_and_transforms(REMOTECLIP_ARCH)
+        ck = torch.load(hf_hub_download("chendelong/RemoteCLIP", "RemoteCLIP-ViT-B-32.pt"), map_location="cpu")
+        msg = model.load_state_dict(ck)
+        assert not msg.missing_keys and not msg.unexpected_keys, msg
+        tok = open_clip.get_tokenizer(REMOTECLIP_ARCH)
+        return model.to(device).float(), preprocess_train, tok
+    if BACKBONE == "skyclip":
+        # SkyCLIP-50 (Wang et al., AAAI 2024): CLIP ViT-B/32 initialised from LAION-2B (laion2b_e16) and
+        # continually pretrained on SkyScript (Google Earth Engine imagery: NAIP, SWISSIMAGE, PNOA, SkySat, ...;
+        # fMoW is only an out-of-domain test set there). Converted from the released epoch_20.pt to a plain
+        # fp32 state dict (module. prefix stripped) in ckpt_ext/skyclip/. GELU, as in its training config.
+        import torch
+        model, preprocess_train, _ = open_clip.create_model_and_transforms("ViT-B-32")
+        ck = torch.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ckpt_ext", "skyclip",
+                                     "skyclip_vitb32_top50pct_state.pt"), map_location="cpu", weights_only=True)
+        msg = model.load_state_dict(ck)
+        assert not msg.missing_keys and not msg.unexpected_keys, msg
+        return model.to(device).float(), preprocess_train, open_clip.get_tokenizer("ViT-B-32")
+    if BACKBONE == "clip_b32_laion":   # SkyCLIP's initialisation: the matched general-purpose control
+        model, preprocess_train, _ = open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_e16")
+        return model.to(device).float(), preprocess_train, open_clip.get_tokenizer("ViT-B-32")
+    arch = "ViT-B-32-quickgelu" if BACKBONE == "clip_b32" else "ViT-B-16-quickgelu"
+    model, preprocess_train, _ = open_clip.create_model_and_transforms(arch, pretrained="openai")
+    tok = open_clip.get_tokenizer(arch)
     return model.to(device).float(), preprocess_train, tok
 
 
@@ -246,14 +337,14 @@ def zeroshot_head(model, tok, device):
 
 
 class Clf(__import__("torch").nn.Module):
-    def __init__(self, visual, head):
+    def __init__(self, visual, head, scale=1.0):
         super().__init__()
-        self.visual, self.head = visual, head
+        self.visual, self.head, self.scale = visual, head, scale   # scale: fixed logit temperature (argmax-invariant)
 
     def forward(self, x):
         f = self.visual(x)
         f = f / f.norm(dim=-1, keepdim=True)
-        return self.head(f)
+        return self.head(f) * self.scale if self.scale != 1.0 else self.head(f)
 
 
 @__import__("torch").no_grad()
@@ -291,7 +382,7 @@ def load_data(out):
 # stage: base  (zero-shot + linear probe)
 # ----------------------------------------------------------------------------
 @__import__("torch").no_grad()
-def extract(model_visual, loader, device):
+def extract(model_visual, loader, device, unit=True):
     import torch
     model_visual.eval()
     ctx, _ = amp_ctx(device)
@@ -299,7 +390,7 @@ def extract(model_visual, loader, device):
     for x, y in loader:
         with ctx:
             f = model_visual(norm_gpu(x, device) if x.dtype == torch.uint8 else x.to(device)).float()
-        feats.append((f / f.norm(dim=-1, keepdim=True)).cpu()); ys.append(y)
+        feats.append((f / f.norm(dim=-1, keepdim=True) if unit else f).cpu()); ys.append(y)
     return torch.cat(feats), torch.cat(ys)
 
 
@@ -308,14 +399,16 @@ def stage_base(a):
     dev = get_device()
     model, _, tok = load_clip(dev)
     data = load_data(a.out)
-    zs = zeroshot_head(model, tok, dev)
-    torch.save(zs.state_dict(), os.path.join(a.out, "head_zeroshot.pt"))
-    clf = Clf(model.visual, zs)
-    eval_run(a.out, "zeroshot", clf, dev, data)
+    if BACKBONE in CLIP_FAMILY:   # Prithvi has no text tower, so no zero-shot head
+        zs = zeroshot_head(model, tok, dev)
+        torch.save(zs.state_dict(), os.path.join(a.out, "head_zeroshot.pt"))
+        clf = Clf(model.visual, zs)
+        eval_run(a.out, "zeroshot", clf, dev, data)
 
     # frozen features for the train split (val-style transform) and eval splits
     # cache name includes the subset size so a dry-run cache is never reused by the full run
-    feat_f = os.path.join(a.out, f"feats_{a.train_subset or 'full'}.pt")
+    feat_f = os.path.join(a.out, f"feats_{'raw_' if BACKBONE == 'prithvi' else ''}{a.train_subset or 'full'}.pt")
+    unit = BACKBONE != "prithvi"
     if os.path.exists(feat_f):
         F_ = torch.load(feat_f)
     else:
@@ -325,15 +418,27 @@ def stage_base(a):
         tr = ds.get_subset("train", transform=tf)
         tr = subset_of(tr, a.train_subset, seed=0)
         F_ = {}
-        F_["train"] = extract(model.visual, make_loader(XY(tr), 256, workers=a.workers), dev)
+        F_["train"] = extract(model.visual, make_loader(XY(tr), 256, workers=a.workers), dev, unit=unit)
         for s in ["id_val"]:
-            F_[s] = extract(model.visual, make_loader(_LabelWrap(data[s]), 256, workers=a.workers), dev)
+            F_[s] = extract(model.visual, make_loader(_LabelWrap(data[s]), 256, workers=a.workers), dev, unit=unit)
         torch.save(F_, feat_f)
+    if BACKBONE == "prithvi":
+        # features above are raw (unit=False); fix per-dim statistics on train, store them in the model
+        mu, sdv = F_["train"][0].mean(0), F_["train"][0].std(0).clamp_min(1e-6)
+        torch.save({"mu": mu, "sd": sdv}, os.path.join(a.out, "prithvi_feat_stats.pt"))
+        model.visual.feat_mu.copy_(mu.to(dev)); model.visual.feat_sd.copy_(sdv.to(dev))
+        def _std(X):
+            Z = (X - mu) / sdv; return Z / Z.norm(dim=-1, keepdim=True)
+        F_ = {k: (_std(v[0]), v[1]) for k, v in F_.items()}
     Xtr, ytr = F_["train"][0].to(dev), F_["train"][1].to(dev)
     Xv, yv = F_["id_val"][0].to(dev), F_["id_val"][1].to(dev)
-    acc, wd, sd = train_linear_head(Xtr, ytr, Xv, yv, 62)
+    wds = [0, 1e-7, 1e-6, 1e-5, 1e-4]
+    acc, wd, sd = train_linear_head(Xtr, ytr, Xv, yv, 62, wds=wds)
+    while wd == wds[-1] and wd < 1e-1:      # best wd on the upper edge of the grid: extend by 10x (same rule as lr)
+        wds.append(wd * 10); print(f"  LP: best wd on grid edge, extending to {wds[-1]:g}", flush=True)
+        acc, wd, sd = train_linear_head(Xtr, ytr, Xv, yv, 62, wds=wds)
     print(f"LP: chose wd={wd:g} (id_val {acc:.4f})")
-    lp = torch.nn.Linear(512, 62).to(dev); lp.load_state_dict(sd)
+    lp = torch.nn.Linear(FEAT_DIM, 62).to(dev); lp.load_state_dict(sd)
     torch.save(lp.state_dict(), os.path.join(a.out, "head_lp.pt"))
     json.dump({"lp_wd": wd, "lp_id_val": acc}, open(os.path.join(a.out, "lp_info.json"), "w"))
     eval_run(a.out, "linprobe", Clf(model.visual, lp), dev, data)
@@ -363,7 +468,7 @@ def stage_ft(a):
     torch.manual_seed(a.seed); np.random.seed(a.seed)
     model, _, tok = load_clip(dev)
     data = load_data(a.out)
-    head = nn.Linear(512, 62).to(dev)
+    head = nn.Linear(FEAT_DIM, 62).to(dev)
     if a.init == "zeroshot":
         head.load_state_dict(torch.load(os.path.join(a.out, "head_zeroshot.pt")))
         name = f"ft_zs{a.suffix}_s{a.seed}"
@@ -372,7 +477,7 @@ def stage_ft(a):
         name = f"lpft{a.suffix}_s{a.seed}"
     else:
         name = f"ft_rand{a.suffix}_s{a.seed}"
-    clf = Clf(model.visual, head)
+    clf = Clf(model.visual, head, scale=a.logit_scale)
 
     ds = load_wilds(a.data, False)
     ttf = T.Compose([T.RandomResizedCrop(224, scale=(0.5, 1.0), interpolation=T.InterpolationMode.BICUBIC),
@@ -434,7 +539,7 @@ def stage_wise(a):
         h0 = torch.load(os.path.join(a.out, "head_lp.pt")); ftn, tag = f"lpft{a.suffix}_s{a.seed}", f"wise_lp{a.suffix}_s{a.seed}"
         start = "linprobe"
     ck = torch.load(os.path.join(a.out, "ckpt", ftn + ".pt"), map_location=dev)
-    head = nn.Linear(512, 62).to(dev)
+    head = nn.Linear(FEAT_DIM, 62).to(dev)
     clf = Clf(model.visual, head)
     pdir = os.path.join(a.out, "preds")
     if a.verify_endpoints:
@@ -530,7 +635,7 @@ def wilds_rows(data_root):
 def build_clf_for_run(run, out, model, v0, heads, device):
     """Rebuild the classifier that produced <run> (zeroshot, linprobe, FT/LP-FT ckpt, or WiSE alpha)."""
     import torch, torch.nn as nn, re
-    head = nn.Linear(512, 62).to(device)
+    head = nn.Linear(FEAT_DIM, 62).to(device)
     clf = Clf(model.visual, head)
     if run in ("zeroshot", "linprobe"):
         model.visual.load_state_dict(v0); head.load_state_dict(heads[run]); return clf
@@ -545,6 +650,8 @@ def build_clf_for_run(run, out, model, v0, heads, device):
         return clf
     ck = torch.load(os.path.join(out, "ckpt", run + ".pt"), map_location=device)
     model.visual.load_state_dict(ck["visual"]); head.load_state_dict(ck["head"])
+    m = re.search(r"_ls(\d+)", run)          # trained with --logit_scale N: export logits on the same scale
+    if m: clf.scale = float(m.group(1))
     return clf
 
 
@@ -553,8 +660,9 @@ def stage_export(a):
     dev = get_device()
     model, _, _ = load_clip(dev)
     v0 = {k: v.clone() for k, v in model.visual.state_dict().items()}
-    heads = {"zeroshot": torch.load(os.path.join(a.out, "head_zeroshot.pt"), map_location=dev),
-             "linprobe": torch.load(os.path.join(a.out, "head_lp.pt"), map_location=dev)}
+    heads = {h: torch.load(os.path.join(a.out, f), map_location=dev)
+             for h, f in [("zeroshot", "head_zeroshot.pt"), ("linprobe", "head_lp.pt")]
+             if os.path.exists(os.path.join(a.out, f))}
     data = load_data(a.out)
     rows = wilds_rows(a.data)
     for s in SPLITS:   # cache order must match WILDS subset order
@@ -757,7 +865,7 @@ def stage_analyze(a):
 
     # ---- markdown report
     f = lambda x: f"{100*x:.1f}"
-    L = ["# CLIP ViT-B/16 on FMoW-WILDS: results\n", "All numbers are accuracy (%) from per-example predictions.\n",
+    L = [f"# {BACKBONE_TITLE[BACKBONE]} on FMoW-WILDS: results\n", "All numbers are accuracy (%) from per-example predictions.\n",
          "## Main table (mean over seeds where available)\n",
          "| Method | seeds | ID test | OOD test | OOD worst-region | OOD worst-year |", "|---|---|---|---|---|---|"]
     for _, r in mt.iterrows():
@@ -801,8 +909,15 @@ def main():
     p.add_argument("--verify_endpoints", action="store_true",
                    help="wise: actually evaluate interpolation at alpha=0 and 1 on id_val and compare to the endpoints")
     p.add_argument("--runs", nargs="+", default=None, help="crosscheck: runs to compare against WILDS dataset.eval")
+    p.add_argument("--backbone", default="clip", choices=["clip", "clip_b32", "remoteclip", "skyclip", "clip_b32_laion", "prithvi"])
+    p.add_argument("--logit_scale", type=float, default=1.0,
+                   help="ft: fixed multiplier on the logits during training (diagnostic for random-head FT; does not change argmax)")
+    p.add_argument("--cache_dir", default=None, help="shared uint8 image cache (default <out>/cache)")
     a = p.parse_args()
-    globals()["WORKERS"] = a.workers
+    if a.backbone == "prithvi" and a.init == "zeroshot" and a.stage in ("ft", "wise"):
+        p.error("prithvi has no zero-shot head: use --init lp or --init random")
+    globals().update(WORKERS=a.workers, BACKBONE=a.backbone, FEAT_DIM=768 if a.backbone == "prithvi" else 512,
+                     CACHE_DIR=a.cache_dir, OUT_DIR=a.out)
     os.makedirs(a.out, exist_ok=True)
     globals()["stage_" + a.stage](a)
 

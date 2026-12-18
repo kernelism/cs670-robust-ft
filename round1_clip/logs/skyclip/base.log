@@ -1,0 +1,9 @@
+No pretrained weights loaded for model 'ViT-B-32'. Model initialized randomly.
+[zeroshot] id_val=0.2042  id_test=0.2073  val=0.2316  test=0.2149
+  LP wd=0  id_val acc=0.4965
+  LP wd=1e-07  id_val acc=0.5027
+  LP wd=1e-06  id_val acc=0.4959
+  LP wd=1e-05  id_val acc=0.4492
+  LP wd=0.0001  id_val acc=0.3532
+LP: chose wd=1e-07 (id_val 0.5027)
+[linprobe] id_val=0.5036  id_test=0.4891  val=0.4976  test=0.4424

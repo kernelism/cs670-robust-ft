@@ -1,0 +1,7 @@
+No pretrained weights loaded for model 'ViT-B-32'. Model initialized randomly.
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[wise_lp_s0_a0.20] id_val=0.5229  id_test=0.5020  val=0.5092  test=0.4493
+[wise_lp_s0_a0.40] id_val=0.5721  id_test=0.5508  val=0.5535  test=0.4872
+[wise_lp_s0_a0.50] id_val=0.5958  id_test=0.5719  val=0.5720  test=0.5005
+[wise_lp_s0_a0.60] id_val=0.6132  id_test=0.5890  val=0.5844  test=0.5130
+[wise_lp_s0_a0.80] id_val=0.6312  id_test=0.6099  val=0.5987  test=0.5250

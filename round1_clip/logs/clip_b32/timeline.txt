@@ -1,0 +1,18 @@
+2026-12-17 10:33:11 ===== backbone clip_b32 =====
+2026-12-17 10:33:11 START base --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4
+2026-12-17 10:39:06 END   base --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4 (355s)
+2026-12-17 10:39:07 START ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4
+2026-12-17 11:10:54 END   ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4 (1907s)
+2026-12-17 11:10:54 START ft --init zeroshot --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4
+2026-12-17 11:42:31 END   ft --init zeroshot --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4 (1897s)
+2026-12-17 11:42:31 START ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4
+2026-12-17 12:14:14 END   ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4 (1903s)
+  ft_zs lr=1e-05 id_val=0.63868
+  ft_zs lr=3e-05 id_val=0.64835
+  ft_zs lr=1e-04 id_val=0.61238
+2026-12-17 12:14:16 CHOSEN ft_zs lr=3e-05
+2026-12-17 12:14:16 START ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4
+2026-12-17 12:46:30 END   ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4 (1934s)
+2026-12-17 12:46:30 START ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4
+2026-12-17 13:18:16 END   ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4 (1906s)
+2026-12-17 13:18:16 START ft --init lp --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone clip_b32 --data ../data --out ../out_clip_b32 --cache_dir ../out/cache --workers 4

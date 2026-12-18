@@ -1,0 +1,61 @@
+run,region,true,predicted,count
+zeroshot,Africa,single-unit residential,impoverished settlement,513
+zeroshot,Africa,multi-unit residential,impoverished settlement,149
+zeroshot,Africa,place of worship,impoverished settlement,115
+zeroshot,Africa,single-unit residential,educational institution,50
+zeroshot,Africa,crop field,archaeological site,47
+zeroshot,Africa,multi-unit residential,educational institution,43
+zeroshot,Africa,military facility,impoverished settlement,43
+zeroshot,Africa,swimming pool,multi-unit residential,37
+zeroshot,Africa,swimming pool,impoverished settlement,35
+zeroshot,Africa,swimming pool,educational institution,34
+linprobe,Africa,single-unit residential,place of worship,352
+linprobe,Africa,multi-unit residential,place of worship,120
+linprobe,Africa,single-unit residential,multi-unit residential,64
+linprobe,Africa,swimming pool,single-unit residential,50
+linprobe,Africa,single-unit residential,military facility,41
+linprobe,Africa,multi-unit residential,military facility,26
+linprobe,Africa,single-unit residential,recreational facility,24
+linprobe,Africa,military facility,place of worship,21
+linprobe,Africa,airport terminal,military facility,20
+linprobe,Africa,swimming pool,place of worship,18
+ft_zs_s0,Africa,single-unit residential,place of worship,258
+ft_zs_s0,Africa,single-unit residential,multi-unit residential,103
+ft_zs_s0,Africa,multi-unit residential,place of worship,87
+ft_zs_s0,Africa,single-unit residential,amusement park,72
+ft_zs_s0,Africa,swimming pool,single-unit residential,64
+ft_zs_s0,Africa,single-unit residential,police station,37
+ft_zs_s0,Africa,single-unit residential,educational institution,29
+ft_zs_s0,Africa,single-unit residential,military facility,20
+ft_zs_s0,Africa,single-unit residential,tower,18
+ft_zs_s0,Africa,multi-unit residential,police station,18
+lpft_s0,Africa,single-unit residential,place of worship,236
+lpft_s0,Africa,single-unit residential,multi-unit residential,104
+lpft_s0,Africa,multi-unit residential,place of worship,79
+lpft_s0,Africa,single-unit residential,amusement park,73
+lpft_s0,Africa,single-unit residential,educational institution,45
+lpft_s0,Africa,swimming pool,single-unit residential,40
+lpft_s0,Africa,multi-unit residential,educational institution,25
+lpft_s0,Africa,multi-unit residential,military facility,22
+lpft_s0,Africa,single-unit residential,office building,19
+lpft_s0,Africa,single-unit residential,military facility,19
+wise_zs_s0_a0.80,Africa,single-unit residential,place of worship,341
+wise_zs_s0_a0.80,Africa,multi-unit residential,place of worship,107
+wise_zs_s0_a0.80,Africa,single-unit residential,multi-unit residential,82
+wise_zs_s0_a0.80,Africa,swimming pool,single-unit residential,66
+wise_zs_s0_a0.80,Africa,single-unit residential,amusement park,37
+wise_zs_s0_a0.80,Africa,single-unit residential,educational institution,36
+wise_zs_s0_a0.80,Africa,single-unit residential,police station,34
+wise_zs_s0_a0.80,Africa,single-unit residential,military facility,22
+wise_zs_s0_a0.80,Africa,multi-unit residential,police station,20
+wise_zs_s0_a0.80,Africa,multi-unit residential,military facility,19
+wise_lp_s0_a0.80,Africa,single-unit residential,place of worship,331
+wise_lp_s0_a0.80,Africa,multi-unit residential,place of worship,107
+wise_lp_s0_a0.80,Africa,single-unit residential,multi-unit residential,61
+wise_lp_s0_a0.80,Africa,single-unit residential,amusement park,46
+wise_lp_s0_a0.80,Africa,single-unit residential,educational institution,46
+wise_lp_s0_a0.80,Africa,swimming pool,single-unit residential,35
+wise_lp_s0_a0.80,Africa,multi-unit residential,educational institution,29
+wise_lp_s0_a0.80,Africa,swimming pool,educational institution,24
+wise_lp_s0_a0.80,Africa,multi-unit residential,military facility,19
+wise_lp_s0_a0.80,Africa,single-unit residential,swimming pool,18

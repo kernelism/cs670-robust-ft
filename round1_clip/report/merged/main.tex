@@ -1,0 +1,280 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[pagenumbers]{cvpr}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{xcolor}
+
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+% Every result number in the text is a macro from gen/numbers.tex, written by make_assets.py.
+% A missing result prints as a red placeholder.
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\input{gen/numbers.tex}
+% Parthav's runs (Prithvi, SkyCLIP-B/32, RemoteCLIP-B/32, CLIP-B/32 reference, CLIP-B logit-scale check),
+% written by report/make_merge_assets.py from his per-example predictions.
+\input{gen/numbers_parthav.tex}
+
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.75}
+\renewcommand{\dblfloatpagefraction}{0.75}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{2}
+
+\def\paperID{}
+\def\confName{CS 670}
+\def\confYear{Fall 2026}
+
+\title{Backbone Matters More Than the Fine-Tuning Method:\\Robust Fine-Tuning and Satellite Foundation Models on FMoW-WILDS}
+
+\author{Parthav Elangovan \qquad Arjun Sreedar\\[4pt]{\small CS 670 Final Project Report}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+LP-FT and WiSE-FT are two cheap ways to fine-tune a pretrained model without losing its robustness to distribution shift. Most of the evidence for them is CLIP on ImageNet shifts. We test them on FMoW-WILDS, where the test images come from later years and are spread over regions differently from the training data. In a first round with three seeds, neither method beats plain fine-tuning (FT) on DINOv2 ViT-B or CLIP ViT-B. In a second round we ask whether a backbone pretrained on satellite images changes this, and fine-tune backbones with web, satellite, aerial and remote-sensing pretraining under one fixed recipe. LP-FT and WiSE-FT are never better than FT by more than noise, and WiSE-FT from the linear probe always picks the fully fine-tuned end. Three-seed runs on Prithvi-EO-2.0 and on two remote-sensing CLIPs agree, with one exception: WiSE-FT from the zero-shot model gains \SkyBWiseZSMinusFTOod{} OOD points on SkyCLIP ViT-B/32. The choice of backbone moves OOD accuracy by \AdaptedSpan{} points, while the choice of method moves it by at most \MethodSpreadMax{}. Satellite pretraining does not help: DINOv3 pretrained on satellite images is \WebMinusSatFT{} points below the same model pretrained on web images after fine-tuning, Prithvi-EO-2.0 trails CLIP ViT-B by \PrBelowClipBLPFT{} points, and remote-sensing CLIPs that improve frozen features end level with plain CLIP after fine-tuning. Africa is the worst region for every fine-tuned model, and the gap appears when the model is trained on FMoW's labels. Reweighting the training loss by region and class raises Africa accuracy by \RwMinusFTWr{} points and halves the gap, at a cost of \RwMinusFTOod{} points of OOD average. We also describe a feature-normalisation mistake that cost our fine-tuning runs \PitGainMin{}--\PitGainMax{} points.
+\end{abstract}
+
+\section{Introduction}
+
+Fine-tuning a pretrained vision model raises its accuracy on data like the training set, but it can lower accuracy on data that looks different. Two simple fixes have been proposed. LP-FT~\cite{kumar2022lpft} first trains a linear head on frozen features and then fine-tunes everything, so the backbone is not pulled around by a random head. WiSE-FT~\cite{wortsman2022wiseft} averages the weights of the starting model and the fine-tuned model. Both were shown to help mostly on CLIP~\cite{radford2021clip} and ImageNet shifts.
+
+Our proposal asked whether these methods carry over to a self-supervised backbone (DINOv2~\cite{oquab2024dinov2}) and to a real geographic and temporal shift, FMoW-WILDS~\cite{koh2021wilds,christie2018fmow}. The first round of experiments (Round~1) said no, for both DINOv2 and CLIP: no robust method beat plain fine-tuning by more than seed noise on either backbone.
+
+The professor then asked why we did not use a foundation model pretrained on satellite imagery. This is a fair question. One reading of Round~1 is that neither backbone starts with features worth protecting on satellite images, so there is nothing for LP-FT or WiSE-FT to keep. If that is right, a satellite-pretrained backbone should both start better and gain more from robust fine-tuning. Round~2 tests this. It fine-tunes backbones pretrained on web images, satellite images, aerial images and remote-sensing image--text pairs with one matched recipe. The key pair is DINOv3~\cite{simeoni2025dinov3} ViT-L/16 trained on web images and on satellite images, which keeps the architecture and training method fixed and changes only the pretraining data. In parallel we ran the professor's suggested model, Prithvi-EO-2.0~\cite{szwarcman2024prithvi}, and ViT-B/32 versions of two remote-sensing CLIPs through the Round-1 CLIP pipeline with three seeds, next to a plain CLIP ViT-B/32 of the same size.
+
+Our findings are:
+\begin{itemize}\setlength\itemsep{1pt}
+\item \textbf{C1.} Robust fine-tuning does not beat plain fine-tuning on FMoW-WILDS. The one exception among nine backbones is WiSE-FT from the zero-shot model on SkyCLIP ViT-B/32, at \SkyBWiseZSMinusFTOod{} OOD points (Sec.~\ref{sec:method}).
+\item \textbf{C2.} The backbone moves OOD accuracy far more than the method does (Sec.~\ref{sec:backbone}).
+\item \textbf{C3.} Satellite pretraining does not help on FMoW-WILDS's RGB images, and the gap is not caused by our preprocessing (Sec.~\ref{sec:audit}).
+\item \textbf{C4.} The Africa failure is mostly created by training on FMoW's labels: satellite pretraining does not remove it, but reweighting the training loss by region and class shrinks it (Sec.~\ref{sec:africa}).
+\item \textbf{C5.} L2-normalising features before a randomly initialised head stalls fine-tuning at a small learning rate and costs \PitGainMin{}--\PitGainMax{} points on DINOv3 and \PrFTlsMinusNrmOodU{} OOD points on Prithvi. Dropping the normalisation or fixing the logit scale both remove it (Sec.~\ref{sec:pitfall}).
+\end{itemize}
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}l >{\raggedright\arraybackslash}X r r l l@{}}
+\toprule
+Backbone & Pretraining data & Params & Input & Feature & Methods \\
+\midrule
+DINOv3 ViT-L/16 (web) & LVD-1689M: 1.7B web images; self-supervised & \ParamsWeb{}M & 224 & patch-token mean & LP, FT, LP-FT, WiSE \\
+DINOv3 ViT-L/16 (sat) & SAT-493M: 493M Maxar RGB satellite images, 0.6\,m; self-supervised & \ParamsWeb{}M & 224 & patch-token mean & LP, FT, LP-FT, WiSE, FT-rw \\
+Satlas Swin-v2-B & SatlasPretrain: US NAIP aerial RGB, about 1\,m; labelled, multi-task & \ParamsSatlas{}M & 256 & last-stage avg.\ pool & LP, FT, LP-FT, WiSE \\
+Prithvi-EO-2.0 100M-TL$^\ddagger$ & HLS (Landsat and Sentinel-2): 6 bands, 30\,m; masked autoencoder & 86M & 224 & token mean, standardised & LP, FT, LP-FT, WiSE \\
+CLIP ViT-L/14 & 400M web image--text pairs & \ParamsClipL{}M & 224 & projected embedding & ZS, LP, FT-zs, WiSE-zs \\
+SkyCLIP ViT-L/14 & CLIP-L continued on SkyScript (images paired with OpenStreetMap tags) & \ParamsClipL{}M & 224 & projected embedding & ZS, LP \\
+RemoteCLIP ViT-L/14 & CLIP-L continued on remote-sensing image--text data & \ParamsClipL{}M & 224 & projected embedding & ZS, LP \\
+\midrule
+DINOv2 ViT-B/14 & LVD-142M web images; self-supervised & \ParamsDinoB{}M & 224 & CLS token & Round 1 \\
+CLIP ViT-B/16 & 400M web image--text pairs & 86M & 224 & projected embedding & Round 1 \\
+\midrule
+SkyCLIP ViT-B/32$^\ddagger$ & LAION-2B CLIP-B continued on SkyScript & 88M & 224 & projected embedding & ZS, LP, FT-zs, LP-FT, WiSE \\
+RemoteCLIP ViT-B/32$^\ddagger$ & CLIP-B continued on 166k remote-sensing images with captions & 88M & 224 & projected embedding & ZS, LP, FT-zs, LP-FT, WiSE \\
+CLIP ViT-B/32$^\ddagger$ & 400M web image--text pairs (reference) & 88M & 224 & projected embedding & LP, FT-zs (seed 0) \\
+\bottomrule
+\end{tabularx}
+\caption{Backbones. Params counts the backbone without the classification head. Feature is what the head reads; the DINOv3 patch-token mean is taken after the final norm, without the class and register tokens. Methods: ZS = zero-shot from text prompts; FT-zs = FT from the zero-shot head; WiSE-zs = WiSE-FT from the zero-shot model; FT-rw = region$\times$class reweighted FT. Satlas runs at 256\,px; the 224\,px images are resized up. $^\ddagger$Run with the Round-1 CLIP pipeline and three seeds (Sec.~\ref{sec:recipes}), not the Round-2 recipe.}
+\label{tab:backbones}
+\end{table*}
+
+\section{Related Work}
+
+\textbf{Robust fine-tuning.} WiSE-FT~\cite{wortsman2022wiseft} averages the weights of a zero-shot CLIP model and its fine-tuned version. It improves accuracy under shift at no extra cost, mostly shown on ImageNet and its derived shifts. LP-FT~\cite{kumar2022lpft} argues that fine-tuning with a random head distorts pretrained features, and that fitting the head first avoids this. FMoW is one of its datasets, with a ResNet-50 and a different geographic split. Model Soups~\cite{wortsman2022soups} average several fine-tuned models. Its fine-tuned CLIP ViT-L runs supply the ERM and Model Soups rows of the WILDS FMoW leaderboard~\cite{wildsleaderboard}.
+
+\textbf{Web-pretrained backbones.} CLIP~\cite{radford2021clip} learns from 400 million image--text pairs and can classify with text prompts and no training. DINOv2~\cite{oquab2024dinov2} and DINOv3~\cite{simeoni2025dinov3} learn from images alone. DINOv3 also releases models trained on SAT-493M, a set of satellite images, next to the web-trained ones.
+
+\textbf{Remote-sensing foundation models.} SatMAE~\cite{cong2022satmae} pretrains masked autoencoders on fMoW itself, with temporal and multi-spectral inputs. SatlasPretrain~\cite{bastani2023satlaspretrain} trains Swin backbones on a large labelled remote-sensing dataset, including US aerial (NAIP) images. Prithvi-EO-2.0~\cite{szwarcman2024prithvi} is a masked autoencoder trained on multi-temporal Harmonized Landsat and Sentinel-2 (HLS) data with six bands at 30\,m. SkyCLIP~\cite{wang2024skyscript} and RemoteCLIP~\cite{liu2024remoteclip} continue CLIP training on remote-sensing image--text pairs.
+
+\textbf{Benchmark.} WILDS~\cite{koh2021wilds} collects real distribution shifts with fixed splits and metrics. Its FMoW task, built from fMoW~\cite{christie2018fmow}, trains on earlier years and tests on later ones, and ranks methods by worst-region accuracy.
+
+What these papers leave open is whether robust fine-tuning helps outside CLIP on ImageNet-style shifts, and whether satellite pretraining is the missing ingredient on satellite shift. That is what we test.
+
+\section{Setup}
+
+\subsection{Data and metrics}
+
+We use FMoW-WILDS v1.1 with the official split: \NTrain{} training images (2002--2012), ID val \NIdval{}, ID test \NIdtest{}, OOD val \NVal{} (2013--2015) and OOD test \NTest{} (2016--2017), with 62 classes. Images are $224\times224$ RGB. We store one JPEG (quality 95) copy of the dataset and use it for every run.
+
+We report ID test accuracy, OOD test average accuracy, and OOD test worst-region accuracy. The regions are Africa, the Americas, Asia, Europe and Oceania. As in WILDS, the ``Other'' region (\NOtherTest{} OOD test images) is left out of the worst region. Our evaluator re-implements WILDS's \texttt{FMoWDataset.eval}. On \EvalNChecks{} checks it matches the \texttt{wilds} 2.0.1 package to within \EvalMaxDiff{} points. All selection (learning rate, linear-probe weight decay, WiSE mixing weight) uses ID val only. Nothing is tuned on OOD val or test.
+
+\subsection{Backbones}
+
+Table~\ref{tab:backbones} lists the backbones. Round~1 used DINOv2 ViT-B/14 and CLIP ViT-B/16. Round~2 adds the DINOv3 ViT-L/16 pair (web and satellite pretraining), Satlas Swin-v2-B (aerial), Prithvi-EO-2.0 (multi-spectral satellite), CLIP ViT-L/14, and two remote-sensing CLIPs. Prithvi expects six bands. We feed fMoW's RGB into its red, green and blue inputs and set the other three bands to their normalisation mean, so Prithvi results say nothing about multi-spectral data. Its mean-pooled features are strongly anisotropic (mean cosine similarity to the mean feature 0.92), so we standardise each dimension with statistics frozen from the training set, the usual fix for MAE features; this raised its LP from 23.5\% to 30.9\% ID val. We also ran ViT-B/32 SkyCLIP~\cite{wang2024skyscript} and RemoteCLIP~\cite{liu2024remoteclip} with full fine-tuning, plus plain CLIP ViT-B/32 as a size-matched reference. We left out models pretrained on fMoW itself. Of the FMoW-WILDS images from 2016--2017, the years the OOD test set comes from, 78\% are in the original fMoW training split, so SatMAE~\cite{cong2022satmae} and GeoRSCLIP~\cite{zhang2023rs5m}, whose pretraining data includes that split, have already seen most of the OOD test period. fMoW images come from DigitalGlobe (now Maxar), and SAT-493M is also Maxar imagery, so some overlap of scenes is possible. We cannot check it.
+
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/fig_backbones.pdf}
+\caption{Round 2, OOD test accuracy by backbone and method (one seed). Left: average accuracy. Right: worst-region accuracy (Africa for every point; see Table~\ref{tab:round2}). FT and LP-FT markers are nudged up and down so both stay visible. WiSE-FT from the LP is not shown because it picked $\alpha=1$, which is LP-FT. The vertical line is the WILDS leaderboard ERM CLIP ViT-L~\cite{wildsleaderboard} (3 seeds, tuned recipe). Labels in brackets give the pretraining data. $^\ddagger$Prithvi uses the Round-1 pipeline (mean of 3 seeds); its FT point is random-head FT with logits $\times$100 (Sec.~\ref{sec:pitfall}).}
+\label{fig:backbones}
+\end{figure*}
+
+\subsection{Methods}
+
+\textbf{LP} trains a linear head on frozen features. \textbf{FT} fine-tunes the whole model from a randomly initialised head. For CLIP (ViT-B in Round~1, ViT-L in Round~2) we also fine-tune from the \textbf{zero-shot head}, built from the text embeddings of the class prompts, which is the original WiSE-FT setting. \textbf{LP-FT} fine-tunes the whole model starting from the LP head. \textbf{WiSE-FT} uses the weights $\theta(\alpha) = (1-\alpha)\,\theta_0 + \alpha\,\theta_1$ for both backbone and head. By default $\theta_0$ is the pretrained backbone with the LP head and $\theta_1$ is the LP-FT model, so $\alpha=0$ is LP and $\alpha=1$ is LP-FT. For CLIP we also use $\theta_0$ = zero-shot model and $\theta_1$ = FT from the zero-shot head. $\alpha$ is picked from $\{0, .2, .4, .5, .6, .8, 1\}$ by ID val accuracy, with ties going to the smaller $\alpha$.
+
+\subsection{Recipes}
+\label{sec:recipes}
+
+\textbf{Round 2 (matched recipe, one seed).} Every Round-2 run uses the same recipe, taken from Parthav's Round-1 CLIP recipe: AdamW, learning rate $3\times10^{-5}$, weight decay 0.1, 300 warm-up steps then cosine decay, effective batch 128, 5 epochs (3{,}000 steps), gradient clipping at 1.0, and the last epoch kept. Training augmentation is RandomResizedCrop (scale 0.5--1) plus horizontal flip; evaluation resizes and centre-crops. Training uses fp16 mixed precision on Kaggle T4 GPUs. Features are L2-normalised before the head, except in random-head FT (Sec.~\ref{sec:pitfall}). The LP is an L-BFGS multinomial logistic regression on L2-normalised frozen features of the full training set (300 iterations, zero init), with weight decay picked from $\{0, 10^{-7}, \dots, 10^{-4}\}$ on ID val. This LP head starts LP-FT and is the WiSE $\theta_0$ head. There is no learning-rate sweep, so every backbone gets the same budget. Each run is one seed (seed 0). Round~2 ran in Kaggle sessions on two T4 GPUs. Sessions A and B took \SessionAHours{} and \SessionBHours{} hours of wall-clock time, and Session C took \SessionCHours{} hours. In total Round~2 used \SessionsWall{} session hours, or \SessionsGpu{} GPU-hours over the two GPUs.
+
+\textbf{Round 1 (three seeds).} The two Round-1 pipelines were built separately and their recipes differ, so Round-1 numbers should not be compared with Round-2 numbers. CLIP ViT-B/16 (Parthav) used the recipe above, except bf16 precision on one laptop GPU; FT started from the zero-shot head. DINOv2 ViT-B/14 (Arjun) used the same optimiser, schedule, batch size and epochs, but kept the best epoch on ID val (the last epoch in every run), and used horizontal flips only, no feature normalisation, a logistic-regression LP on standardised features, and a learning rate picked on seed-0 ID val from $\{10^{-5}, 3\times10^{-5}, 10^{-4}\}$ for FT and $\{3\times10^{-6}, 10^{-5}, 3\times10^{-5}, 10^{-4}\}$ for LP-FT ($3\times10^{-5}$ won both). Both used seeds 0, 1 and 2 for FT, LP-FT and WiSE-FT.
+
+\textbf{Extra backbones on the Round-1 CLIP pipeline (three seeds).} Prithvi, SkyCLIP-B/32 and RemoteCLIP-B/32 use the Round-1 CLIP recipe and pipeline, with the learning rate picked on seed-0 ID val from the same grids, extended by one step when the best value sat on an edge, and seeds 0--2 at the chosen rate. Both remote-sensing CLIPs picked $3\times10^{-5}$ for every method. Prithvi picked $10^{-4}$ for FT and LP-FT, and an extra LP-FT run at $3\times10^{-4}$ was worse, so $10^{-4}$ is an interior peak. Prithvi has no text head, so its FT starts from a random head and its WiSE-FT starts from the LP. For these models $\alpha$ is picked on the seed-mean ID val accuracy. The CLIP ViT-B/32 reference was stopped early, so we have only its LP and its seed-0 FT from the zero-shot head (at the $3\times10^{-5}$ its grid picked).
+
+\section{Results}
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{5pt}
+\input{gen/tab_round2.tex}
+\caption{Round 2, one seed, accuracy in \%. Worst = OOD test worst-region accuracy, which is Africa unless another region is named. Gap = accuracy of the next-worst region minus Africa's; Rel.\ gap = Gap divided by the next-worst region's accuracy. SUR$\to$PoW = share of the \NSurAfricaTest{} African single-unit residential OOD test images that are predicted as place of worship. $^\ddagger$Prithvi rows use the Round-1 CLIP pipeline instead of the Round-2 recipe: learning rate $10^{-4}$ picked on ID val, standardised features, mean over 3 seeds. Its ``FT, normalised features'' row is the collapsed random-head run of Sec.~\ref{sec:pitfall}; ``logits $\times$100'' is the fixed version.}
+\label{tab:round2}
+\end{table*}
+
+
+\subsection{Robust fine-tuning does not beat plain fine-tuning}
+\label{sec:method}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{gen/tab_round1.tex}
+\caption{Round 1, mean {\scriptsize$\pm$} std over 3 seeds (LP and zero-shot are deterministic). Accuracy in \%. Worst = OOD worst-region accuracy; it is Africa for every row except CLIP zero-shot (\rOneClipZSWorstName). $\alpha$ = WiSE mixing weight picked on ID val, per seed. The CLIP FT run from a random head is left out (Sec.~\ref{sec:pitfall}).}
+\label{tab:round1}
+\end{table}
+
+\textbf{Round 1.} Table~\ref{tab:round1} shows the three-seed results. On DINOv2, LP-FT minus FT is \rOneDinoLPFTvsFT{} points on OOD test and \rOneDinoLPFTvsFTWr{} on the worst region. WiSE-FT picks $\alpha=1$ for all three seeds, so it is exactly LP-FT. On CLIP, LP-FT minus FT is \rOneClipLPFTvsFT{} points. WiSE-FT from the LP start picks $\alpha=$~\rOneClipWiseLPAlpha{}. It is \rOneClipWisevsLPFT{} relative to LP-FT but still \rOneClipWisevsFT{} relative to FT. WiSE-FT from the zero-shot start is \rOneClipWiseZSvsFT{} relative to FT, within the seed spread (std \rOneClipWiseZSOodStd{}). Seed standard deviations are at most \rOneOodStdMax{} points on OOD average, so the LP-FT deficits are not noise.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_wise.pdf}
+\caption{Round 2 WiSE-FT curves from the LP ($\alpha=0$) to LP-FT ($\alpha=1$), one seed. Squares on the right are plain FT. ID val (top) is what picks $\alpha$; it rises all the way to $\alpha=1$ for every backbone, and so does OOD test (bottom).}
+\label{fig:wise}
+\end{figure}
+
+\textbf{Round 2.} The pattern holds with larger and satellite-pretrained backbones (Table~\ref{tab:round2}, Fig.~\ref{fig:wise}). LP-FT minus FT on OOD average is \WebLPFTvsFT{} for DINOv3-web and \SatLPFTvsFT{} for DINOv3-sat (\SatLPFTvsFTWr{} on the worst region). For Satlas it is \SatlasLPFTvsFT{}. With one seed, differences below about 2 points are within noise, so DINOv3-sat shows no difference, DINOv3-web shows LP-FT a little behind at the edge of noise, and on Satlas LP-FT is behind FT. WiSE-FT from the LP start picks $\alpha=1$ on ID val for every backbone, and on the LP-start curves OOD accuracy also rises with $\alpha$ all the way to 1. Interpolating back toward the frozen model never helps. The one robust run that came out ahead is CLIP-L WiSE-FT from the zero-shot model: it picks $\alpha=\ClipLWiseZSAlpha$ and is \ClipLWiseZSvsFTzs{} points above FT (zero-shot head) on OOD average, which is within one-seed noise.
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{5pt}
+\input{gen/tab_rsclip.tex}
+\caption{Remote-sensing CLIPs at ViT-B/32, run with the Round-1 CLIP pipeline. Mean{\scriptsize$\pm$}std over 3 seeds where shown; zero-shot and LP are deterministic. Columns as in Table~\ref{tab:round2}; Worst is Africa unless another region is named. $\alpha$ is picked on seed-mean ID val. $^\ast$Size-matched reference with OpenAI weights: LP and one seed of FT only (Sec.~\ref{sec:recipes}).}
+\label{tab:rsclip}
+\end{table*}
+
+\textbf{Three-seed runs on more backbones.} Prithvi and the two ViT-B/32 remote-sensing CLIPs (Tables~\ref{tab:round2} and~\ref{tab:rsclip}) give the same answer with three seeds. LP-FT minus FT on OOD average is \SkyBLPFTMinusFTOod{} for SkyCLIP and \RemBLPFTMinusFTOod{} for RemoteCLIP. On Prithvi, LP-FT is \PrLPFTMinusFTlsOod{} relative to FT once FT is trained with fixed-scale logits (Sec.~\ref{sec:pitfall}), within seed noise. WiSE-FT from the LP start picks $\alpha=1$ on Prithvi, and $\alpha=0.8$ on RemoteCLIP, where it is \RemBWiseLPMinusLPFTOod{} relative to LP-FT but still \RemBWiseLPMinusFTOod{} relative to FT. On Prithvi, $\alpha=0.8$ would add \PrWiseEightMinusLPFTOod{} OOD, but ID val does not pick it. The one robust method that beats FT beyond noise in any of our runs is WiSE-FT from the zero-shot model on SkyCLIP-B/32. ID val picks $\alpha=0.8$, which is \SkyBWiseZSMinusFTOod{} points above FT on OOD average (seed std \SkyBWiseZSOodStd{}), \SkyBWiseZSMinusFTWr{} on the worst region, and \SkyBWiseZSMinusFTId{} on ID test. The same setup on CLIP-L in Round~2 gave a smaller, one-seed gain, and on RemoteCLIP-B/32 ID val picks $\alpha=1$.
+
+Our reading is the one behind the professor's question. LP-FT and WiSE-FT protect the pretrained features, but on FMoW the frozen features are weak: matched-recipe Round-2 linear probes reach \LPOodMin{}--\LPOodMax{}\% OOD accuracy, and fine-tuning adds \FTGainMin{}--\FTGainMax{} points on top. When the backbone has to change this much, there is little to protect. The next sections ask whether a satellite-pretrained backbone changes that.
+
+\subsection{The backbone matters more than the method}
+\label{sec:backbone}
+
+
+
+Figure~\ref{fig:backbones} and Table~\ref{tab:round2} put all Round-2 runs side by side. Among the Round-2 backbones, which share one recipe, the best fine-tuned OOD accuracy per backbone ranges from \AdaptedMin{} (\AdaptedMinName{}) to \AdaptedMax{} (\AdaptedMaxName{}), a spread of \AdaptedSpan{} points. Prithvi, on its own tuned recipe, is lower still at \PrLPFTOod{}. Within a backbone, FT, LP-FT and WiSE-FT differ by at most \MethodSpreadMax{} points. Picking the backbone is a much bigger decision than picking the fine-tuning method.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\input{gen/tab_leaderboard.tex}
+\caption{WILDS FMoW leaderboard~\cite{wildsleaderboard} (accessed \LbAccessed{}) and our best Round-2 runs. OOD test average and worst-region accuracy in \%. The leaderboard is ranked by worst region. @336 = 336\,px input; +Geo = with a GeoCLIP location encoder.}
+\label{tab:leaderboard}
+\end{table}
+
+\textbf{Leaderboard context.} Table~\ref{tab:leaderboard} places our best runs next to the WILDS leaderboard. None of our runs beats the leaderboard's ERM CLIP ViT-L. Our CLIP-L fine-tuned from the zero-shot head reaches \ClipLFTzsOod{} average and \ClipLFTzsWr{} worst region, which is \AnchorGapOod{} points below the leaderboard's ERM CLIP ViT-L on average (\LbErmOod{}) and \AnchorGapWr{} below on the worst region (\LbErmWr{}). That entry comes from the Model Soups paper~\cite{wortsman2022soups}, where it is the best of a random hyperparameter search over learning rate, 4--16 epochs, RandAugment and label smoothing. Ours is one fixed 5-epoch recipe with one seed. The gap is most likely the recipe, but we did not verify their exact FMoW configuration. Because our evaluator matches the official one, the gap is not a metric difference.
+
+\subsection{Satellite pretraining does not help}
+\label{sec:audit}
+
+The DINOv3 pair is the cleanest test, since only the pretraining data differs. DINOv3-sat is below DINOv3-web after FT by \WebMinusSatFT{} points on OOD average (\WebMinusSatFTWr{} on the worst region), after LP-FT by \WebMinusSatLPFT{}, and with frozen features by \WebMinusSatLP{}. Satlas, pretrained on US aerial images, is lower still: \WebMinusSatlasLP{} points below DINOv3-web as an LP and \WebMinusSatlasLPFT{} after LP-FT. The two remote-sensing CLIPs are not clearly better than plain CLIP-L. As an LP, SkyCLIP differs from CLIP-L by \SkyMinusClipLLP{} on OOD average and \SkyMinusClipLLPWr{} on the worst region; RemoteCLIP differs by \RemoteMinusClipLLP{} and \RemoteMinusClipLLPWr{}.
+
+\textbf{Prithvi-EO-2.0, the model the professor suggested,} is the weakest backbone we ran. Its best result, LP-FT at \PrLPFTId{}\% ID and \PrLPFTOod{}\% OOD, is \PrBelowClipBLPFT{} OOD points below CLIP ViT-B/16's LP-FT from Round~1, which uses the same pipeline. As an LP it is \PrBelowClipBLP{} points below. Prithvi was pretrained on 30\,m pixels, at which a house is smaller than one pixel, and it gets only three of its six bands, so FMoW's sub-meter RGB is far outside what it saw. Being pretrained on satellite data is not enough if the resolution and bands do not match.
+
+\textbf{Remote-sensing CLIPs after fine-tuning.} The ViT-B/32 runs (Table~\ref{tab:rsclip}) let us compare against plain CLIP of the same size. SkyCLIP's frozen features are better than plain CLIP-B/32's, by \SkyBLPMinusRefId{} ID and \SkyBLPMinusRefOod{} OOD as an LP. After fine-tuning the difference is gone: SkyCLIP FT reaches \SkyBFTOod{} OOD against \RefBFTOod{} for plain CLIP-B/32 (\SkyBFTMinusRefOod{}). RemoteCLIP, trained on far fewer images with captions built from detection and segmentation labels, is \RemBLPMinusRefOod{} as an LP and \RemBFTMinusRefOod{} after FT. Its zero-shot accuracy is only 11.2\% ID, the lowest of any CLIP we ran. So remote-sensing pretraining can help frozen features, but fine-tuning on FMoW's 77k labelled images washes the difference out.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\input{gen/tab_audit.tex}
+\caption{Preprocessing audit with frozen features: L-BFGS LP on fixed class-stratified subsets (3k train, 1k ID val, 1k OOD test). Accuracy in \%; binomial standard error up to \AudSE{} points. $^\dagger$ = the setting used in Round 2. Norm.\ stats = per-channel mean/std used to normalise the input (``none'' = pixels in $[0,1]$, as Satlas expects). Satlas ``normed'' pools after the final norm layer.}
+\label{tab:audit}
+\end{table}
+
+\textbf{Is it our preprocessing?} A satellite model might lose because we fed it images the wrong way. Table~\ref{tab:audit} checks the obvious knobs on a small frozen-feature subset. For DINOv3-sat, switching the input statistics between SAT-493M, ImageNet and fMoW values changes ID val accuracy by at most \AudSatNormSpread{} points. Doubling the input to 448\,px changes it by \AudSatHiRes{}. Reading the CLS token instead of the patch mean changes it by \AudSatClsVsPm{}, which is why we use the patch mean. The best DINOv3-sat setting (\AudSatBestIdval{}) is still \AudWebMinusSatBest{} points below DINOv3-web's Round-2 setting (\AudWebIdval{}). Satlas is the model most sensitive to resolution: at 512\,px, close to its pretraining scale, its ID val accuracy changes by \AudSatlasHiGain{} points (\AudSatlasHiGainOod{} OOD). Even then it stays \AudWebMinusSatlasHi{} ID val points and \AudWebMinusSatlasHiOod{} OOD points below DINOv3-web at 224\,px. A full-data Satlas LP at 512\,px gives \SatlasLPhiOod{} OOD average (\SatlasHiMinusLP{} relative to 256\,px). So input handling is not why satellite pretraining loses here.
+
+\subsection{Africa: a gap made by training on FMoW}
+\label{sec:africa}
+
+Africa holds \AfricaShareTrain{}\% of the training images but \AfricaShareTest{}\% of the OOD test images. It is the worst OOD region for every fine-tuned model in both rounds and for every Round-2 model (Tables~\ref{tab:round1} and~\ref{tab:round2}).
+
+\textbf{The gap grows with training on FMoW labels.} We measure the gap between Africa and the next-worst region for each run. For CLIP-L zero-shot it is only \ClipLZSGap{} points. Zero-shot accuracy is low everywhere (\ClipLZSOod{}\% on average), so the relative gap is the fairer measure: \ClipLZSRel{}\%. For the linear probes the gap is \GapLPMin{}--\GapLPMax{} points (\RelLPMin{}--\RelLPMax{}\% relative), and for fine-tuned models \GapAdaptedMin{}--\GapAdaptedMax{} points (\RelAdaptedMin{}--\RelAdaptedMax{}\%). In Round~1, zero-shot CLIP-B's worst region is \rOneClipZSWorstName{} (\rOneClipZSWorst{}), and Africa (\rOneClipZSAfrica{}) is not its worst. So with web pretraining, the Africa failure is created by adaptation to FMoW and is not inherited from pretraining. The remote-sensing CLIPs are a partial exception: SkyCLIP's zero-shot model already has a gap of \SkyZSGap{} points (\SkyZSRel{}\% relative), and RemoteCLIP's has \RemoteZSGap{} (\RemoteZSRel{}\%).
+
+\textbf{The label prior.} In the training set, \PriorPowAfrica{}\% of the \NTrainAfrica{} African images are places of worship, against \PriorPowElse{}\% elsewhere. There are only \NTrainAfricaSur{} African single-unit and \NTrainAfricaMur{} multi-unit residential training images, while \NSurAfricaTest{} of the \NTestAfrica{} African OOD test images are single-unit residential. Zero-shot models send at most \PowZSMax{}\% of these African houses to place of worship. Linear probes send \PowLPMin{}--\PowLPMax{}\% (Round~1: DINOv2 \rOneDinoLPPow{}\%, CLIP-B \rOneClipLPPow{}\%), and fine-tuned models \PowAdaptedMin{}--\PowAdaptedMax{}\% (Table~\ref{tab:round2}). The error is not purely regional: the Round-1 DINOv2 LP also sends \rOneDinoLPPowElse{}\% of non-African single-unit houses to place of worship. But the African rate is much higher, which fits a model that has learned the regional label prior.
+
+\textbf{Satellite pretraining does not shrink the gap.} After FT the gap is \WebFTGap{} points for DINOv3-web and \SatFTGap{} for DINOv3-sat; after LP-FT it is \WebLPFTGap{} and \SatLPFTGap{}. Satlas LP-FT has the largest relative gap (\SatlasLPFTRel{}\%). With frozen features the DINOv3-sat gap is smaller in points (\SatLPGap{} vs \WebLPGap{}), but DINOv3-sat's LP is lower everywhere, and its house-to-worship rate is higher (\SatLPPow{}\% vs \WebLPPow{}\%). The three-seed runs show the same thing. After fine-tuning, the Africa gap is \PrLPFTGap{} points for Prithvi LP-FT, \SkyBFTGap{} for SkyCLIP-B/32 FT and \RemBFTGap{} for RemoteCLIP-B/32 FT. These models send \PrLPFTPow{}\%, \SkyBFTPow{}\% and \RemBFTPow{}\% of African houses to place of worship.
+
+\textbf{A direct test: reweighting.} If the label prior causes the failure, removing it during training should shrink the gap. We fine-tune DINOv3-sat with each training example's loss weighted by one over the training count of its (region, class) cell, normalised to mean 1 and capped at 10. Our plan said to run this on the backbone with the best OOD accuracy, which turned out to be DINOv3-web; we ran it on DINOv3-sat instead. The choice was made before the reweighted run, and both arms of the comparison use the same backbone and recipe, so it does not favour either arm. Compared with plain FT, reweighting changes worst-region accuracy by \RwMinusFTWr{}, OOD average by \RwMinusFTOod{}, and the house-to-worship rate by \RwMinusFTPow{} points. Reweighting raises Africa accuracy and cuts the Africa gap from \SatFTGap{} to \SatFTrwGap{} points, and it halves how often African houses are called places of worship (\SatFTPow{}\% to \SatFTrwPow{}\%). It pays for this with OOD average accuracy, because the model no longer follows the training label frequencies that also hold elsewhere. With one seed, a change under about 2 worst-region points is within noise; the three-seed standard deviation of worst-region accuracy in Round~1 was \rOneWrStdMin{}--\rOneWrStdMax{}.
+
+\subsection{A pitfall: normalised features and a random head}
+\label{sec:pitfall}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\input{gen/tab_pitfall.tex}
+\caption{Random-head FT of DINOv3 with and without L2-normalised features, otherwise the same Round-2 recipe and seed. Loss$_k$ = mean training loss over epoch $k$; Features = whether features are L2-normalised before the head. Accuracy in \%; Worst = OOD worst region.}
+\label{tab:pitfall}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_pitfall.pdf}
+\caption{Training loss and ID val accuracy per epoch for random-head FT, with (dashed, hollow) and without (solid) L2-normalised features. The grey line is $\ln 62$, the loss of a uniform guess over 62 classes.}
+\label{fig:pitfall}
+\end{figure}
+
+Our first Round-2 FT runs normalised features to unit length before the head, as the CLIP recipe does, but started from a randomly initialised head. They barely trained the head (Table~\ref{tab:pitfall}, Fig.~\ref{fig:pitfall}). The loss started at $\ln 62 = \LnSixtyTwo{}$, the value for a uniform guess (its mean over the first \PitFirstStep{} steps was \PitFirstLoss{}), and its mean over the first epoch was still \PitWebNrmLossOne{} (web) and \PitSatNrmLossOne{} (sat). After five epochs it was \PitWebNrmLossLast{} and \PitSatNrmLossLast{}. Without normalisation the same runs end at \PitWebFixLossLast{} and \PitSatFixLossLast{}. Fixing it raised DINOv3-web by \PitWebGainOod{} OOD points and DINOv3-sat by \PitSatGainOod{}; across ID val, ID test and OOD average the gain was \PitGainMin{}--\PitGainMax{} points. Satlas shows the same pattern (epoch-4 loss \PitSatlasNrmLossLast{} with normalised features vs \PitSatlasFixLossLast{} without). Prithvi, run separately on the Round-1 pipeline at learning rate $10^{-4}$, failed the same way. With normalised features and a random head it reached only \PrFTnrmId{}\% ID, on seed 0 its final training loss was 2.78 (LP-FT: 1.13) and 25 of the 62 classes were never predicted correctly, and it sent \PrFTnrmPow{}\% of African houses to place of worship.
+
+The reason is scale. With unit-length features, a logit is the dot product of a class weight vector with a unit vector, so it can only be as large as that weight vector's norm. PyTorch's default initialisation gives class weight vectors of norm about \HeadInitNorm{}, so every logit starts near zero. AdamW moves each weight by roughly the learning rate per step, which adds up to about \LrSum{} over our schedule. For 1024-dimensional features this keeps each logit within about $\pm\LogitBound{}$. Even in the best case (right class at the top of that range, all others at the bottom) the softmax gives the right class a probability of only about \PmaxBound{}. LP-FT and FT from a zero-shot head do not have this problem, because their heads start with large, fitted weights. The fix for random-head FT is to not normalise, which is what Round~2 uses (runs named \texttt{\_nfn}). A second fix keeps the normalisation but multiplies the logits by a fixed 100, the temperature CLIP's zero-shot head already has. This does not change the argmax at initialisation but gives the logits room to grow. On Prithvi it raised FT by \PrFTlsMinusNrmOodU{} OOD points, to \PrFTlsOod{}, level with LP-FT (\PrLPFTOod{}). Round~1's DINOv2 runs did not normalise and are not affected. The Round-1 CLIP-B ``FT from a random head'' run (\rOneClipFTrandOod{} OOD, against \rOneClipFTOod{} from the zero-shot head) used normalised features and a default-initialised head at the same learning rate, so it likely has the same problem. We checked this on seed 0. With logits $\times$100 the CLIP-B random-head run reaches \ClipBRandLsOod{} OOD, against \ClipBRandOodSeed{} without the scale and \ClipBZSHeadOodSeed{} from the zero-shot head. The scale accounts for about \ClipBLsShare{}\% of the gap, and the text-derived head directions explain the rest. We still do not use the unscaled run as evidence about head initialisation.
+
+\section{Limitations}
+
+Round~2 has one seed per run, so differences under about 2 points are not reliable. Every backbone gets one fixed, light recipe (5 epochs, one learning rate) instead of its own tuned recipe. A backbone that needs a different learning rate or longer training may look worse than it is; our CLIP-L is \AnchorGapOod{} points below the leaderboard's tuned CLIP-L. All models see $224\times224$ RGB images, which is small for satellite models trained on larger tiles. Satlas is fine-tuned at 256\,px although its frozen features are better at 512\,px. Prithvi gets only RGB, with the other bands filled with their mean, so we say nothing about multi-spectral pretraining. We ran the 100M Prithvi rather than the 300M one, on the Round-1 pipeline, so its numbers are not on the Round-2 recipe. The CLIP ViT-B/32 reference has one seed and no LP-FT or WiSE-FT runs, and it uses OpenAI weights while SkyCLIP starts from LAION-2B. The logit-scale check on CLIP-B is one seed. The Round-1 and Round-2 recipes differ, so we do not compare DINOv2 with DINOv3. Finally, our Africa analysis looks at one confusion and one region; other regions and classes may fail for other reasons.
+
+\section{Conclusion}
+
+On FMoW-WILDS, robust fine-tuning was not the answer. LP-FT never beat plain fine-tuning by more than noise, on web-pretrained or satellite-pretrained backbones, and WiSE-FT did so only once, on SkyCLIP-B/32. The backbone choice mattered several times more than the method, but satellite pretraining was not the better choice. The web-trained DINOv3 beat its satellite-trained twin. Prithvi, the satellite foundation model the professor suggested, was the weakest backbone because its 30\,m multispectral pretraining does not match FMoW's sub-meter RGB. The remote-sensing CLIPs helped frozen features at best and were level with plain CLIP after fine-tuning. The worst failure, Africa, appears when models are trained on FMoW's labels, which points at the training data rather than the fine-tuning method. Reweighting the training loss by region and class, which removes that label prior, raised Africa accuracy by \RwMinusFTWr{} points and halved the Africa gap, at a cost of \RwMinusFTOod{} points of OOD average. The fix for this shift is in the training data, not in the fine-tuning method.
+
+\section*{Contributions}
+
+\textbf{Parthav Elangovan} built the CLIP ViT-B/16 pipeline and produced the Round-1 CLIP results, including the learning-rate grids and both WiSE-FT starting points. He extended that pipeline to Prithvi-EO-2.0, SkyCLIP-B/32, RemoteCLIP-B/32 and the CLIP-B/32 reference, ran those three-seed runs, found and fixed the Prithvi feature-scaling and random-head problems, and did the fMoW leakage check.
+
+\textbf{Arjun Sreedar} built the DINOv2 pipeline and produced the Round-1 DINOv2 results, built the Round-2 satellite-backbone pipeline and ran its runs, and wrote the evaluator check against the official WILDS code.
+
+Both shared the analysis, the poster and this report.
+
+\section*{Disclosures}
+
+\textbf{Use of AI.} We used Claude (Anthropic) to help write code, to orchestrate experiment runs, and to help draft and edit this report. The research question, experimental design and claims are the team's own. We checked the results ourselves, and every number in this report is generated by a script from our result files.
+
+\textbf{Overlap with other work.} This project has no overlap with prior or concurrent research by either team member.
+
+{
+    \small
+    \bibliographystyle{ieeenat_fullname}
+    \bibliography{refs}
+}
+
+\end{document}

@@ -1,0 +1,21 @@
+run,region,true,predicted,count
+linprobe,Africa,single-unit residential,place of worship,320
+linprobe,Africa,multi-unit residential,place of worship,121
+linprobe,Africa,single-unit residential,military facility,69
+linprobe,Africa,single-unit residential,multi-unit residential,51
+linprobe,Africa,single-unit residential,swimming pool,31
+linprobe,Africa,swimming pool,place of worship,30
+linprobe,Africa,crop field,military facility,30
+linprobe,Africa,military facility,place of worship,30
+linprobe,Africa,multi-unit residential,military facility,25
+linprobe,Africa,runway,military facility,25
+lpft_s0,Africa,single-unit residential,place of worship,324
+lpft_s0,Africa,multi-unit residential,place of worship,141
+lpft_s0,Africa,single-unit residential,amusement park,88
+lpft_s0,Africa,single-unit residential,multi-unit residential,71
+lpft_s0,Africa,swimming pool,single-unit residential,64
+lpft_s0,Africa,multi-unit residential,amusement park,28
+lpft_s0,Africa,military facility,amusement park,27
+lpft_s0,Africa,single-unit residential,educational institution,26
+lpft_s0,Africa,military facility,place of worship,26
+lpft_s0,Africa,swimming pool,place of worship,25

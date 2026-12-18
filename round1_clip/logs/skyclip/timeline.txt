@@ -1,0 +1,70 @@
+2026-12-17 13:26:47 supervisor attempt 1
+2026-12-17 13:26:48 ===== backbone skyclip =====
+2026-12-17 13:26:48 START base --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 13:32:57 END   base --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (369s)
+2026-12-17 13:32:57 START ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 14:07:51 END   ft --init zeroshot --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (2094s)
+2026-12-17 14:07:51 START ft --init zeroshot --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 14:43:49 END   ft --init zeroshot --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (2158s)
+2026-12-17 14:43:49 START ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 15:20:33 END   ft --init zeroshot --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (2204s)
+  ft_zs lr=1e-05 id_val=0.64199
+  ft_zs lr=3e-05 id_val=0.64913
+  ft_zs lr=1e-04 id_val=0.61282
+2026-12-17 15:20:35 CHOSEN ft_zs lr=3e-05
+2026-12-17 15:20:35 START ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 15:55:56 END   ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (2121s)
+2026-12-17 15:55:56 START ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 16:31:19 END   ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (2123s)
+2026-12-17 16:31:19 START ft --init lp --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 17:04:03 END   ft --init lp --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1964s)
+  lpft lr=3e-06 id_val=0.59967
+  lpft lr=1e-05 id_val=0.63607
+  lpft lr=3e-05 id_val=0.64182
+  lpft: best at upper edge, extending to 1e-04
+2026-12-17 17:04:05 START ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 17:33:53 END   ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1788s)
+  lpft lr=3e-06 id_val=0.59967
+  lpft lr=1e-05 id_val=0.63607
+  lpft lr=3e-05 id_val=0.64182
+  lpft lr=1e-04 id_val=0.61439
+2026-12-17 17:33:56 CHOSEN lpft lr=3e-05
+2026-12-17 17:33:56 START ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 18:03:47 END   ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1792s)
+2026-12-17 18:03:48 START ft --init random --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 18:33:27 END   ft --init random --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1779s)
+2026-12-17 18:33:27 START ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 19:03:24 END   ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1797s)
+  ft_rand lr=1e-05 id_val=0.59270
+  ft_rand lr=3e-05 id_val=0.61395
+  ft_rand lr=1e-04 id_val=0.50309
+2026-12-17 19:03:26 CHOSEN ft_rand lr=3e-05
+2026-12-17 19:03:26 START ft --init zeroshot --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 19:32:54 END   ft --init zeroshot --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1768s)
+2026-12-17 19:32:54 START ft --init lp --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 20:02:38 END   ft --init lp --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1784s)
+2026-12-17 20:02:38 START ft --init random --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 20:32:57 END   ft --init random --seed 1 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1819s)
+2026-12-17 20:32:58 START ft --init zeroshot --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 21:02:41 END   ft --init zeroshot --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1783s)
+2026-12-17 21:02:41 START ft --init lp --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 21:32:21 END   ft --init lp --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1780s)
+2026-12-17 21:32:21 START ft --init random --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:02:12 END   ft --init random --seed 2 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (1791s)
+2026-12-17 22:02:12 START wise --init zeroshot --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:08:34 END   wise --init zeroshot --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (381s)
+2026-12-17 22:08:34 START wise --init lp --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:14:56 END   wise --init lp --seed 0 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (383s)
+2026-12-17 22:14:57 START wise --init zeroshot --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:21:17 END   wise --init zeroshot --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (380s)
+2026-12-17 22:21:18 START wise --init lp --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:27:39 END   wise --init lp --seed 1 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (381s)
+2026-12-17 22:27:39 START wise --init zeroshot --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:33:56 END   wise --init zeroshot --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (377s)
+2026-12-17 22:33:56 START wise --init lp --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:40:16 END   wise --init lp --seed 2 --suffix  --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (380s)
+2026-12-17 22:40:16 START analyze --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 22:40:51 END   analyze --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (35s)
+2026-12-17 22:40:51 START export --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4
+2026-12-17 23:40:37 END   export --backbone skyclip --data ../data --out ../out_skyclip --cache_dir ../out/cache --workers 4 (3586s)
+2026-12-17 23:40:37 DONE skyclip

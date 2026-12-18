@@ -1,0 +1,7 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+prithvi: loaded feature statistics from ../out_prithvi\prithvi_feat_stats.pt
+[wise_lp_lr1e-04_s1_a0.20] id_val=0.2458  id_test=0.2536  val=0.2578  test=0.2128
+[wise_lp_lr1e-04_s1_a0.40] id_val=0.3553  id_test=0.3504  val=0.3571  test=0.2989
+[wise_lp_lr1e-04_s1_a0.50] id_val=0.4257  id_test=0.4162  val=0.4230  test=0.3601
+[wise_lp_lr1e-04_s1_a0.60] id_val=0.4850  id_test=0.4769  val=0.4768  test=0.4121
+[wise_lp_lr1e-04_s1_a0.80] id_val=0.5529  id_test=0.5398  val=0.5319  test=0.4628

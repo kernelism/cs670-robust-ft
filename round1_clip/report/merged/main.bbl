@@ -1,0 +1,112 @@
+\begin{thebibliography}{15}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Bastani et~al.(2023)Bastani, Wolters, Gupta, Ferdinando, and
+  Kembhavi]{bastani2023satlaspretrain}
+Favyen Bastani, Piper Wolters, Ritwik Gupta, Joe Ferdinando, and Aniruddha
+  Kembhavi.
+\newblock {SatlasPretrain}: A large-scale dataset for remote sensing image
+  understanding.
+\newblock In \emph{ICCV}, 2023.
+
+\bibitem[Christie et~al.(2018)Christie, Fendley, Wilson, and
+  Mukherjee]{christie2018fmow}
+Gordon Christie, Neil Fendley, James Wilson, and Ryan Mukherjee.
+\newblock Functional map of the world.
+\newblock In \emph{CVPR}, 2018.
+
+\bibitem[Cong et~al.(2022)Cong, Khanna, Meng, Liu, Rozi, He, Burke, Lobell, and
+  Ermon]{cong2022satmae}
+Yezhen Cong, Samar Khanna, Chenlin Meng, Patrick Liu, Erik Rozi, Yutong He,
+  Marshall Burke, David~B. Lobell, and Stefano Ermon.
+\newblock {SatMAE}: Pre-training transformers for temporal and multi-spectral
+  satellite imagery.
+\newblock In \emph{NeurIPS}, 2022.
+
+\bibitem[Koh et~al.(2021)Koh, Sagawa, Marklund, et~al.]{koh2021wilds}
+Pang~Wei Koh, Shiori Sagawa, Henrik Marklund, et~al.
+\newblock {WILDS}: A benchmark of in-the-wild distribution shifts.
+\newblock In \emph{ICML}, 2021.
+
+\bibitem[Kumar et~al.(2022)Kumar, Raghunathan, Jones, Ma, and
+  Liang]{kumar2022lpft}
+Ananya Kumar, Aditi Raghunathan, Robbie Jones, Tengyu Ma, and Percy Liang.
+\newblock Fine-tuning can distort pretrained features and underperform
+  out-of-distribution.
+\newblock In \emph{ICLR}, 2022.
+
+\bibitem[Liu et~al.(2024)Liu, Chen, Guan, Zhou, Zhu, Ye, Fu, and
+  Zhou]{liu2024remoteclip}
+Fan Liu, Delong Chen, Zhangqingyun Guan, Xiaocong Zhou, Jiale Zhu, Qiaolin Ye,
+  Liyong Fu, and Jun Zhou.
+\newblock {RemoteCLIP}: A vision language foundation model for remote sensing.
+\newblock \emph{IEEE Transactions on Geoscience and Remote Sensing}, 2024.
+
+\bibitem[Oquab et~al.(2024)Oquab, Darcet, Moutakanni, et~al.]{oquab2024dinov2}
+Maxime Oquab, Timoth{\'e}e Darcet, Th{\'e}o Moutakanni, et~al.
+\newblock {DINOv2}: Learning robust visual features without supervision.
+\newblock \emph{TMLR}, 2024.
+
+\bibitem[Radford et~al.(2021)Radford, Kim, Hallacy, Ramesh, Goh, Agarwal,
+  Sastry, Askell, Mishkin, Clark, Krueger, and Sutskever]{radford2021clip}
+Alec Radford, Jong~Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh,
+  Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark,
+  Gretchen Krueger, and Ilya Sutskever.
+\newblock Learning transferable visual models from natural language
+  supervision.
+\newblock In \emph{ICML}, 2021.
+
+\bibitem[Sim{\'e}oni et~al.(2025)]{simeoni2025dinov3}
+Oriane Sim{\'e}oni et~al.
+\newblock {DINOv3}.
+\newblock \emph{arXiv preprint arXiv:2508.10104}, 2025.
+
+\bibitem[Szwarcman et~al.(2024)]{szwarcman2024prithvi}
+Daniela Szwarcman et~al.
+\newblock {Prithvi-EO-2.0}: A versatile multi-temporal foundation model for
+  earth observation applications.
+\newblock \emph{arXiv preprint arXiv:2412.02732}, 2024.
+
+\bibitem[Wang et~al.(2024)Wang, Prabha, Huang, Wu, and
+  Rajagopal]{wang2024skyscript}
+Zhecheng Wang, Rajanie Prabha, Tianyuan Huang, Jiajun Wu, and Ram Rajagopal.
+\newblock {SkyScript}: A large and semantically diverse vision-language dataset
+  for remote sensing.
+\newblock In \emph{AAAI}, 2024.
+
+\bibitem[{WILDS}(2026)]{wildsleaderboard}
+{WILDS}.
+\newblock {WILDS} leaderboard: {FMoW}.
+\newblock \url{https://wilds.stanford.edu/leaderboard/}, 2026.
+\newblock Accessed 2026-12-15.
+
+\bibitem[Wortsman et~al.(2022{\natexlab{a}})Wortsman, Ilharco, Gadre, Roelofs,
+  Gontijo-Lopes, Morcos, Namkoong, Farhadi, Carmon, Kornblith, and
+  Schmidt]{wortsman2022soups}
+Mitchell Wortsman, Gabriel Ilharco, Samir~Yitzhak Gadre, Rebecca Roelofs,
+  Raphael Gontijo-Lopes, Ari~S. Morcos, Hongseok Namkoong, Ali Farhadi, Yair
+  Carmon, Simon Kornblith, and Ludwig Schmidt.
+\newblock Model soups: Averaging weights of multiple fine-tuned models improves
+  accuracy without increasing inference time.
+\newblock In \emph{ICML}, 2022{\natexlab{a}}.
+
+\bibitem[Wortsman et~al.(2022{\natexlab{b}})Wortsman, Ilharco, Kim, Li,
+  Kornblith, Roelofs, Gontijo-Lopes, Hajishirzi, Farhadi, Namkoong, and
+  Schmidt]{wortsman2022wiseft}
+Mitchell Wortsman, Gabriel Ilharco, Jong~Wook Kim, Mike Li, Simon Kornblith,
+  Rebecca Roelofs, Raphael Gontijo-Lopes, Hannaneh Hajishirzi, Ali Farhadi,
+  Hongseok Namkoong, and Ludwig Schmidt.
+\newblock Robust fine-tuning of zero-shot models.
+\newblock In \emph{CVPR}, 2022{\natexlab{b}}.
+
+\bibitem[Zhang et~al.(2023)Zhang, Zhao, Guo, and Yin]{zhang2023rs5m}
+Zilun Zhang, Tiancheng Zhao, Yulong Guo, and Jianwei Yin.
+\newblock {RS5M} and {GeoRSCLIP}: A large scale vision-language dataset and a
+  large vision-language model for remote sensing.
+\newblock \emph{arXiv preprint arXiv:2306.11300}, 2023.
+
+\end{thebibliography}

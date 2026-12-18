@@ -1,0 +1,55 @@
+2026-12-16 02:57:46 START base --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 03:03:28 END   base --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (342s)
+2026-12-16 03:03:28 START ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 03:36:41 END   ft --init lp --seed 0 --lr 3e-06 --suffix _lr3e-06 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1993s)
+2026-12-16 03:36:41 START ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 04:09:40 END   ft --init lp --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1979s)
+2026-12-16 04:09:40 START ft --init lp --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 04:42:37 END   ft --init lp --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1977s)
+  lpft lr=3e-06 id_val=0.37952
+  lpft lr=1e-05 id_val=0.46155
+  lpft lr=3e-05 id_val=0.53009
+  lpft: best at upper edge, extending to 1e-04
+2026-12-16 04:42:41 START ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 05:15:32 END   ft --init lp --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1971s)
+  lpft lr=3e-06 id_val=0.37952
+  lpft lr=1e-05 id_val=0.46155
+  lpft lr=3e-05 id_val=0.53009
+  lpft lr=1e-04 id_val=0.56240
+2026-12-16 05:15:35 CHOSEN lpft lr=1e-04
+2026-12-16 05:15:35 START ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 05:48:33 END   ft --init random --seed 0 --lr 1e-05 --suffix _lr1e-05 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1978s)
+2026-12-16 05:48:33 START ft --init random --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 06:21:21 END   ft --init random --seed 0 --lr 3e-05 --suffix  --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1968s)
+2026-12-16 06:21:21 START ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 06:54:16 END   ft --init random --seed 0 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1975s)
+  ft_rand lr=1e-05 id_val=0.32047
+  ft_rand lr=3e-05 id_val=0.38596
+  ft_rand lr=1e-04 id_val=0.39589
+  ft_rand: best at upper edge, extending to 3e-04
+2026-12-16 06:54:18 START ft --init random --seed 0 --lr 3e-04 --suffix _lr3e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 07:27:09 END   ft --init random --seed 0 --lr 3e-04 --suffix _lr3e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1971s)
+  ft_rand lr=1e-05 id_val=0.32047
+  ft_rand lr=3e-05 id_val=0.38596
+  ft_rand lr=1e-04 id_val=0.39589
+  ft_rand lr=3e-04 id_val=0.37421
+2026-12-16 07:27:11 CHOSEN ft_rand lr=1e-04
+2026-12-16 07:27:12 START ft --init lp --seed 1 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 08:00:07 END   ft --init lp --seed 1 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1975s)
+2026-12-16 08:00:07 START ft --init random --seed 1 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 08:33:01 END   ft --init random --seed 1 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1974s)
+2026-12-16 08:33:02 START ft --init lp --seed 2 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 09:05:54 END   ft --init lp --seed 2 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1972s)
+2026-12-16 09:05:54 START ft --init random --seed 2 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 09:38:48 END   ft --init random --seed 2 --lr 1e-04 --suffix _lr1e-04 --bs 16 --accum 8 --epochs 5 --wd 0.1 --warmup 300 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (1975s)
+2026-12-16 09:38:49 START wise --init lp --seed 0 --suffix _lr1e-04 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 09:50:08 END   wise --init lp --seed 0 --suffix _lr1e-04 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (679s)
+2026-12-16 09:50:08 START wise --init lp --seed 1 --suffix _lr1e-04 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 10:01:24 END   wise --init lp --seed 1 --suffix _lr1e-04 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (676s)
+2026-12-16 10:01:24 START wise --init lp --seed 2 --suffix _lr1e-04 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 10:12:26 END   wise --init lp --seed 2 --suffix _lr1e-04 --alphas 0 0.2 0.4 0.5 0.6 0.8 1 --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (662s)
+2026-12-16 10:12:26 START analyze --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 10:12:52 END   analyze --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (26s)
+2026-12-16 10:12:52 START export --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4
+2026-12-16 11:15:30 END   export --backbone prithvi --data ../data --out ../out_prithvi --cache_dir ../out/cache --workers 4 (3758s)
+2026-12-16 11:15:30 ALL DONE

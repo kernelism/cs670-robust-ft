@@ -10,3 +10,6 @@ __pycache__/
 submission_*.pdf
 out/outputs/
 dinov2-results.html
+out_*/ckpt/
+out_*/outputs/
+ckpt_ext/

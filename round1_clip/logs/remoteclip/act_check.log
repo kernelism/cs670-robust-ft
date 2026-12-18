@@ -1,0 +1,6 @@
+No pretrained weights loaded for model 'ViT-B-32-quickgelu'. Model initialized randomly.
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+ViT-B-32-quickgelu zero-shot id_val 0.1157363058434207
+No pretrained weights loaded for model 'ViT-B-32'. Model initialized randomly.
+ViT-B-32 zero-shot id_val 0.11730384045981015
+chosen ViT-B-32

@@ -1,0 +1,36 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+prithvi: loaded feature statistics from ../out_prithvi\prithvi_feat_stats.pt
+[export ft_rand_lr1e-04_s0] id_val=0.3959 agree=1.00000  id_test=0.3918 agree=1.00000  val=0.3931 agree=1.00000  test=0.3314 agree=1.00000
+[export ft_rand_lr1e-04_s1] id_val=0.3915 agree=1.00000  id_test=0.3854 agree=1.00000  val=0.3897 agree=1.00000  test=0.3257 agree=1.00000
+[export ft_rand_lr1e-04_s2] id_val=0.3819 agree=1.00000  id_test=0.3826 agree=1.00000  val=0.3869 agree=1.00000  test=0.3285 agree=1.00000
+[export ft_rand_lr1e-05_s0] id_val=0.3205 agree=1.00000  id_test=0.3146 agree=1.00000  val=0.3263 agree=1.00000  test=0.2642 agree=1.00000
+[export ft_rand_lr3e-04_s0] id_val=0.3742 agree=1.00000  id_test=0.3741 agree=1.00000  val=0.3682 agree=1.00000  test=0.3076 agree=1.00000
+[export ft_rand_s0] id_val=0.3860 agree=1.00000  id_test=0.3862 agree=1.00000  val=0.3954 agree=1.00000  test=0.3258 agree=1.00000
+[export linprobe] id_val=0.3095 agree=1.00000  id_test=0.3184 agree=1.00000  val=0.2928 agree=1.00000  test=0.2486 agree=1.00000
+[export lpft_lr1e-04_s0] id_val=0.5624 agree=1.00000  id_test=0.5485 agree=1.00000  val=0.5303 agree=1.00000  test=0.4558 agree=1.00000
+[export lpft_lr1e-04_s1] id_val=0.5649 agree=1.00000  id_test=0.5486 agree=1.00000  val=0.5284 agree=1.00000  test=0.4499 agree=1.00000
+[export lpft_lr1e-04_s2] id_val=0.5684 agree=1.00000  id_test=0.5432 agree=1.00000  val=0.5277 agree=1.00000  test=0.4513 agree=1.00000
+[export lpft_lr1e-05_s0] id_val=0.4616 agree=1.00000  id_test=0.4572 agree=1.00000  val=0.4334 agree=1.00000  test=0.3702 agree=1.00000
+[export lpft_lr3e-06_s0] id_val=0.3795 agree=1.00000  id_test=0.3868 agree=1.00000  val=0.3624 agree=1.00000  test=0.3081 agree=1.00000
+[export lpft_s0] id_val=0.5301 agree=1.00000  id_test=0.5164 agree=1.00000  val=0.4956 agree=1.00000  test=0.4200 agree=1.00000
+[export wise_lp_lr1e-04_s0_a0.00] copied from linprobe
+[export wise_lp_lr1e-04_s0_a0.20] id_val=0.2504 agree=1.00000  id_test=0.2558 agree=1.00000  val=0.2614 agree=1.00000  test=0.2248 agree=1.00000
+[export wise_lp_lr1e-04_s0_a0.40] id_val=0.3460 agree=1.00000  id_test=0.3417 agree=1.00000  val=0.3540 agree=1.00000  test=0.2966 agree=1.00000
+[export wise_lp_lr1e-04_s0_a0.50] id_val=0.4238 agree=1.00000  id_test=0.4087 agree=1.00000  val=0.4174 agree=1.00000  test=0.3584 agree=1.00000
+[export wise_lp_lr1e-04_s0_a0.60] id_val=0.4850 agree=1.00000  id_test=0.4683 agree=1.00000  val=0.4710 agree=1.00000  test=0.4095 agree=1.00000
+[export wise_lp_lr1e-04_s0_a0.80] id_val=0.5553 agree=1.00000  id_test=0.5396 agree=1.00000  val=0.5301 agree=1.00000  test=0.4645 agree=1.00000
+[export wise_lp_lr1e-04_s0_a1.00] copied from lpft_lr1e-04_s0
+[export wise_lp_lr1e-04_s1_a0.00] copied from linprobe
+[export wise_lp_lr1e-04_s1_a0.20] id_val=0.2458 agree=1.00000  id_test=0.2536 agree=1.00000  val=0.2578 agree=1.00000  test=0.2128 agree=1.00000
+[export wise_lp_lr1e-04_s1_a0.40] id_val=0.3553 agree=1.00000  id_test=0.3504 agree=1.00000  val=0.3571 agree=1.00000  test=0.2989 agree=1.00000
+[export wise_lp_lr1e-04_s1_a0.50] id_val=0.4257 agree=1.00000  id_test=0.4162 agree=1.00000  val=0.4230 agree=1.00000  test=0.3601 agree=1.00000
+[export wise_lp_lr1e-04_s1_a0.60] id_val=0.4850 agree=1.00000  id_test=0.4769 agree=1.00000  val=0.4768 agree=1.00000  test=0.4121 agree=1.00000
+[export wise_lp_lr1e-04_s1_a0.80] id_val=0.5529 agree=1.00000  id_test=0.5398 agree=1.00000  val=0.5319 agree=1.00000  test=0.4628 agree=1.00000
+[export wise_lp_lr1e-04_s1_a1.00] copied from lpft_lr1e-04_s1
+[export wise_lp_lr1e-04_s2_a0.00] copied from linprobe
+[export wise_lp_lr1e-04_s2_a0.20] id_val=0.2287 agree=1.00000  id_test=0.2361 agree=1.00000  val=0.2465 agree=1.00000  test=0.2011 agree=1.00000
+[export wise_lp_lr1e-04_s2_a0.40] id_val=0.3416 agree=1.00000  id_test=0.3359 agree=1.00000  val=0.3540 agree=1.00000  test=0.2971 agree=1.00000
+[export wise_lp_lr1e-04_s2_a0.50] id_val=0.4172 agree=1.00000  id_test=0.4088 agree=1.00000  val=0.4200 agree=1.00000  test=0.3595 agree=1.00000
+[export wise_lp_lr1e-04_s2_a0.60] id_val=0.4840 agree=1.00000  id_test=0.4668 agree=1.00000  val=0.4735 agree=1.00000  test=0.4128 agree=1.00000
+[export wise_lp_lr1e-04_s2_a0.80] id_val=0.5565 agree=1.00000  id_test=0.5378 agree=1.00000  val=0.5319 agree=1.00000  test=0.4597 agree=1.00000
+[export wise_lp_lr1e-04_s2_a1.00] copied from lpft_lr1e-04_s2

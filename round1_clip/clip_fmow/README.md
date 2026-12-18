@@ -53,3 +53,18 @@ Local Windows run: see `run_full.sh` and `../report/reproducibility.md`.
 - "Other" region is excluded from worst-region (same as the WILDS evaluator).
 - The linear-probe starting point for CLIP (LP-FT, and WiSE-FT from the LP start) is the CLIP-with-LP-start variant the proposal asked for.
 - Sanity check before trusting anything: zero-shot CLIP ViT-B/16 on FMoW should be low (roughly 20-30% range) and standard FT should reach ~high-50s ID with a visible ID-OOD gap, in line with the WILDS/WiSE-FT papers. If it is far off, check preprocessing and class prompts first (the proposal's own risk plan).
+
+## Third backbone: Prithvi-EO-2.0-100M-TL (`--backbone prithvi`)
+A geospatial foundation model from IBM/NASA: a ViT-B/16 encoder (86M parameters), MAE-pretrained on multispectral Harmonized Landsat-Sentinel (HLS) imagery at 30 m. Weights come from the Hugging Face repo `ibm-nasa-geospatial/Prithvi-EO-2.0-100M-TL` on first use. The model code `prithvi_mae.py` is copied from that repo (Apache 2.0).
+
+Adapting it to FMoW (how `PrithviVisual` in `clip_fmow.py` does it):
+- **Bands.** FMoW is RGB only. The normalized R/G/B images go into Prithvi's red (B04), green (B03) and blue (B02) inputs. Its three NIR/SWIR inputs (B05–B07) are set to 0, which is the pretraining band mean after normalization. No time or location coordinates are passed.
+- **Feature.** The feature is the mean of the final patch tokens, which is standard for MAE encoders. It is standardized per dimension using fixed train-set statistics (`<out>/prithvi_feat_stats.pt`, written by `base`), and then L2-normalized like CLIP's. Without standardization, the anisotropic MAE features (mean cosine to the mean feature is 0.92) leave the linear probe badly conditioned: 23.5% vs. 30.9% ID val. The MAE paper adds a non-affine BatchNorm before the linear head for the same reason. The statistics are buffers: frozen during FT and identical at both WiSE endpoints.
+- **Methods.** Prithvi has no text tower, so there is no zero-shot head (`--init zeroshot` is refused). FT means FT from a random head (`ft_rand`), plus LP-FT, plus WiSE-FT from the LP start. This is the same set as the DINOv2 half.
+- **LP weight decay.** The grid is {0, 1e-7, 1e-6, 1e-5, 1e-4}, extended by 10× if the best value sits on the upper edge. CLIP picked 1e-7 and Prithvi picked 1e-7, so the extension never triggered.
+
+```
+bash clip_fmow/run_prithvi_supervised.sh   # base, lr grids (seed 0, ID val), 3 seeds, WiSE (LP start), analyze, export
+.venv/Scripts/python report/make_prithvi_assets.py --out out_prithvi --cache out/cache --data data --report report
+```
+Outputs go to `out_prithvi/`, logs to `logs/prithvi/`, and report tables and figures to `report/prithvi/`. The image caches are shared with the CLIP run (`--cache_dir out/cache`).
