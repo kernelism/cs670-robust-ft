@@ -1,0 +1,26 @@
+\begin{tabular}{@{}lrllrr@{}}
+\toprule
+Backbone & px & Norm.\ stats & Readout & ID val & OOD \\
+\midrule
+DINOv3 web$^\dagger$ & 224 & model & patch mean & 42.3 & 37.1 \\
+DINOv3 web & 224 & model & CLS & 43.6 & 37.4 \\
+DINOv3 web & 448 & model & patch mean & 43.7 & 39.9 \\
+DINOv3 web & 448 & model & CLS & 44.7 & 39.2 \\
+\midrule
+DINOv3 sat$^\dagger$ & 224 & SAT-493M & patch mean & 37.5 & 30.4 \\
+DINOv3 sat & 224 & SAT-493M & CLS & 31.1 & 23.0 \\
+DINOv3 sat & 224 & ImageNet & patch mean & 38.1 & 29.7 \\
+DINOv3 sat & 224 & ImageNet & CLS & 30.1 & 22.7 \\
+DINOv3 sat & 224 & fMoW & patch mean & 37.6 & 30.4 \\
+DINOv3 sat & 224 & fMoW & CLS & 30.9 & 22.3 \\
+DINOv3 sat & 448 & SAT-493M & patch mean & 37.2 & 30.2 \\
+DINOv3 sat & 448 & SAT-493M & CLS & 31.1 & 23.8 \\
+\midrule
+Satlas$^\dagger$ & 256 & none & avg, normed & 29.4 & 24.9 \\
+Satlas & 256 & none & avg & 29.6 & 25.0 \\
+Satlas & 256 & none & max & 27.1 & 24.0 \\
+Satlas & 512 & none & avg, normed & 34.9 & 28.8 \\
+Satlas & 512 & none & avg & 34.8 & 29.6 \\
+Satlas & 512 & none & max & 31.1 & 28.9 \\
+\bottomrule
+\end{tabular}

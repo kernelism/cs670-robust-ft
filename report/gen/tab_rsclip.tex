@@ -1,0 +1,22 @@
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Backbone (pretraining) & Method & ID test & OOD avg & Worst & Gap & Rel.\ gap & SUR$\to$PoW \\
+\midrule
+CLIP-B/32 (web)$^\ast$ & LP & 44.6 & 40.6 & 29.1 & 11.4 & 28\% & 49.7 \\
+ & FT (zero-shot head) & 62.4 & 54.0 & 32.0 & 24.4 & 43\% & 45.9 \\
+\midrule
+SkyCLIP-B/32 (SkyScript) & Zero-shot & 20.7 & 21.5 & 12.1 & 5.4 & 31\% & 0.3 \\
+ & LP & 48.9 & 44.2 & 27.3 & 18.3 & 40\% & 51.8 \\
+ & FT (zero-shot head) & 62.7{\scriptsize$\pm$0.3} & 54.3{\scriptsize$\pm$0.2} & 32.2 & 24.1 & 43\% & 39.8 \\
+ & LP-FT & 61.5{\scriptsize$\pm$0.3} & 52.1{\scriptsize$\pm$0.6} & 31.2 & 21.9 & 41\% & 36.2 \\
+ & WiSE-FT (ZS start), $\alpha{=}$0.8 & 62.9{\scriptsize$\pm$0.1} & 56.2{\scriptsize$\pm$0.2} & 33.7 & 24.7 & 42\% & 50.3 \\
+ & WiSE-FT (LP start), $\alpha{=}$0.8 & 62.4{\scriptsize$\pm$0.3} & 54.2{\scriptsize$\pm$0.5} & 32.5 & 23.4 & 42\% & 47.9 \\
+\midrule
+RemoteCLIP-B/32 (RS data) & Zero-shot & 11.2 & 11.6 & 9.5 (Europe) & -- & -- & 0.0 \\
+ & LP & 44.4 & 39.4 & 24.6 & 14.5 & 37\% & 44.4 \\
+ & FT (zero-shot head) & 62.0{\scriptsize$\pm$0.3} & 53.3{\scriptsize$\pm$0.2} & 32.2 & 23.3 & 42\% & 42.9 \\
+ & LP-FT & 60.6{\scriptsize$\pm$0.1} & 52.0{\scriptsize$\pm$0.2} & 30.2 & 23.5 & 44\% & 46.4 \\
+ & WiSE-FT (ZS start), $\alpha{=}$1 & 62.0{\scriptsize$\pm$0.3} & 53.3{\scriptsize$\pm$0.2} & 32.2 & 23.3 & 42\% & 42.9 \\
+ & WiSE-FT (LP start), $\alpha{=}$0.8 & 60.7{\scriptsize$\pm$0.2} & 52.6{\scriptsize$\pm$0.1} & 31.2 & 23.7 & 43\% & 49.0 \\
+\bottomrule
+\end{tabular}

@@ -1,0 +1,29 @@
+rank,entry,model,backbone,method,worst_region,worst_region_std,ood_avg,ood_avg_std,n_seeds,extra_data,source,recipe
+1,Latent Domain Modeling (w/ GeoCLIP),CLIP ViT-L/14@336px + GeoCLIP location encoder,,,55.7,1.15,66.6,0.71,3,True,WILDS leaderboard,
+2,AutoFT,CLIP ViT-L/14@336px,,,51.8,0.41,68.2,0.05,3,True,WILDS leaderboard,
+3,SGD (Freeze-Embed),CLIP ViT-L/14@336px,,,50.3,1.1,68.3,0.42,3,True,WILDS leaderboard,
+4,Model Soups,CLIP ViT-L,,,47.6,0.33,69.5,0.08,3,True,WILDS leaderboard,
+5,ERM,CLIP ViT-L,,,46.1,0.59,66.9,0.17,3,True,WILDS leaderboard,
+6,"WiSE-FT (zero-shot start), α=0.8 (ours)",CLIP ViT-L/14,clip_vitl14,wise_zs,42.6533,,64.3613,,1,True,ours,matched recipe
+7,FT (zero-shot head) (ours),CLIP ViT-L/14,clip_vitl14,ft_zs,42.4219,,63.2215,,1,True,ours,matched recipe
+8,FT (ours),DINOv3 ViT-L/16 (web),dinov3_vitl16_web,ft,42.3833,,63.4929,,1,True,ours,matched recipe
+9,FT (region-class reweighted) (ours),DINOv3 ViT-L/16 (sat493m),dinov3_vitl16_sat,ft_rwrc,40.8407,,52.1305,,1,True,ours,matched recipe
+10,LP-FT (ours),DINOv3 ViT-L/16 (web),dinov3_vitl16_web,lpft,40.1465,,61.4574,,1,True,ours,matched recipe
+11,"WiSE-FT (LP start), α=1 (ours)",DINOv3 ViT-L/16 (web),dinov3_vitl16_web,wise,40.1465,,61.4574,,1,True,ours,matched recipe
+12,LP-FT (ours),DINOv3 ViT-L/16 (sat493m),dinov3_vitl16_sat,lpft,37.3313,,57.2327,,1,True,ours,matched recipe
+13,"WiSE-FT (LP start), α=1 (ours)",DINOv3 ViT-L/16 (sat493m),dinov3_vitl16_sat,wise,37.3313,,57.2327,,1,True,ours,matched recipe
+14,FT (ours),DINOv3 ViT-L/16 (sat493m),dinov3_vitl16_sat,ft,36.8299,,57.5583,,1,True,ours,matched recipe
+15,LP (ours),CLIP ViT-L/14,clip_vitl14,lp,33.8218,,50.6242,,1,True,ours,matched recipe
+16,LP (ours),RemoteCLIP ViT-L/14,remoteclip_vitl14,lp,33.3205,,47.5755,,1,True,ours,matched recipe
+17,LP (ours),SkyCLIP ViT-L/14,skyclip_vitl14,lp,33.2819,,51.8952,,1,True,ours,matched recipe
+18,FT (ours),Satlas Swin-v2-B (NAIP),satlas_swinv2b,ft,32.0093,,51.8274,,1,True,ours,matched recipe
+19,ERM (grid search),DenseNet121,,,31.3,0.17,52.7,0.23,3,False,WILDS leaderboard,
+20,LP (ours),DINOv3 ViT-L/16 (web),dinov3_vitl16_web,lp,30.4281,,46.2457,,1,True,ours,matched recipe
+21,LP-FT (ours),Satlas Swin-v2-B (NAIP),satlas_swinv2b,lpft,29.9267,,49.1632,,1,True,ours,matched recipe
+22,"WiSE-FT (LP start), α=1 (ours)",Satlas Swin-v2-B (NAIP),satlas_swinv2b,wise,29.9267,,49.1632,,1,True,ours,matched recipe
+23,LP (ours),DINOv3 ViT-L/16 (sat493m),dinov3_vitl16_sat,lp,28.8083,,41.4465,,1,True,ours,matched recipe
+24,LP @512 (ours),Satlas Swin-v2-B (NAIP),satlas_swinv2b,lp_r512,24.7204,,40.8676,,1,True,ours,matched recipe
+25,Zero-shot (ours),CLIP ViT-L/14,clip_vitl14,zeroshot,23.872,,28.4105,,1,True,ours,matched recipe
+26,LP (ours),Satlas Swin-v2-B (NAIP),satlas_swinv2b,lp,22.0208,,35.408,,1,True,ours,matched recipe
+27,Zero-shot (ours),SkyCLIP ViT-L/14,skyclip_vitl14,zeroshot,18.8199,,29.9394,,1,True,ours,matched recipe
+28,Zero-shot (ours),RemoteCLIP ViT-L/14,remoteclip_vitl14,zeroshot,15.5033,,19.3414,,1,True,ours,matched recipe

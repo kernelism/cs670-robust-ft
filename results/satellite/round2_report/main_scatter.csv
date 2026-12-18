@@ -1,0 +1,7 @@
+backbone,label,family,old_recipe,skipped,lp_ood_avg,lp_worst_region,ft_ood_avg,ft_worst_region,ft_n_seeds,robust_method,robust_alpha,robust_n_seeds,robust_id_val_avg_seed0,robust_id_val_avg,robust_ood_avg,robust_worst_region,gain_ood_avg,gain_worst_region,gain_ood_avg_lpft,gain_ood_avg_wise,gain_ood_avg_max_on_test
+clip_vitl14,CLIP ViT-L/14,web,False,"no FT, LP-FT/WiSE",,,,,,,,,,,,,,,,,
+dinov3_vitl16_sat,DINOv3 ViT-L/16 (sat493m),remote sensing,False,,41.4465,28.8083,57.5583,36.8299,1.0,lpft,,1.0,68.1094,68.1094,57.2327,37.3313,-0.3257,0.5013,-0.3257,-0.3257,-0.3257
+dinov3_vitl16_web,DINOv3 ViT-L/16 (web),web,False,,46.2457,30.4281,63.4929,42.3833,1.0,lpft,,1.0,70.5216,70.5216,61.4574,40.1465,-2.0355,-2.2368,-2.0355,-2.0355,-2.0355
+remoteclip_vitl14,RemoteCLIP ViT-L/14,remote sensing,False,"no FT, LP-FT/WiSE",,,,,,,,,,,,,,,,,
+satlas_swinv2b,Satlas Swin-v2-B (NAIP),remote sensing,False,,35.408,22.0208,51.8274,32.0093,1.0,lpft,,1.0,58.4342,58.4342,49.1632,29.9267,-2.6642,-2.0825,-2.6642,-2.6642,-2.6642
+skyclip_vitl14,SkyCLIP ViT-L/14,remote sensing,False,"no FT, LP-FT/WiSE",,,,,,,,,,,,,,,,,
